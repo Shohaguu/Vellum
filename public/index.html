@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Vellum</title>
+<meta name="description" content="A personal library for PDF, EPUB and text: a 3D bookshelf and reader with highlighter, pen and pencil, fully offline.">
+<meta property="og:title" content="Vellum">
+<meta property="og:description" content="A personal library for PDF, EPUB and text: a 3D bookshelf and reader with highlighter, pen and pencil, fully offline.">
+<meta property="og:type" content="website">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#e6e3db">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Vellum">
+<link rel="manifest" href="manifest.webmanifest?v=20261228">
+<link rel="icon" href="icons/icon-192.png" type="image/png">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="preload" href="fonts/folio-serif.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="css/app.css?v=20261228">
+<script type="importmap">{ "imports": { "three": "./vendor/three/three.module.min.js" } }</script>
+</head>
+<!-- .s: only on the shelf; .r: only while a book is open. Icons and names: ui.js -->
+<body data-theme="light" data-mode="shelf">
+<canvas id="stage" aria-label="Bookshelf"></canvas>
+<div id="room-vignette" aria-hidden="true"></div>
+<div id="shelf-row-actions" aria-label="Shelf quick actions"></div>
+
+<header id="bar">
+  <div class="cap">
+    <button type="button" class="ib r" id="rb-close" data-i="left" data-n="Back to the shelf"></button>
+    <button type="button" class="ib" id="now-btn" data-i="index" data-n="All books"></button>
+    <button type="button" class="ib" id="find-btn" data-i="loupe" data-n="Search"></button>
+    <button type="button" class="ib s" id="sort-btn" data-i="arrange" data-n="Arrange the shelf" aria-haspopup="true" aria-expanded="false"></button>
+    <button type="button" class="ib s" id="overview-btn" data-i="wall" data-n="Wall overview (0)" aria-pressed="false" hidden></button>
+    <button type="button" class="ib s" id="new-shelf-btn" aria-haspopup="dialog" aria-expanded="false" data-n="New shelf"><span data-i="plus"></span><span class="new-shelf-label">New Shelf</span></button>
+  </div>
+  <button type="button" id="bar-name" hidden></button>
+  <div class="cap">
+    <button type="button" class="ib r" id="rb-bookmark" data-i="flag" data-n="Bookmark" aria-pressed="false"></button>
+    <button type="button" class="ib" id="type-btn" data-i="type" data-n="Type" aria-pressed="false" hidden></button>
+    <button type="button" class="ib" id="details-btn" data-i="info" data-n="About this book"></button>
+    <button type="button" class="ib" id="light-btn" data-n="Light and room" aria-haspopup="true" aria-expanded="false"><span data-i="lamp"></span><span id="light-time"></span></button>
+    <button type="button" class="ib s" id="install-btn" data-i="fetch" data-n="Install App" hidden></button>
+    <button type="button" class="ib s" id="add-btn" data-i="plus" data-n="Add books" aria-haspopup="true" aria-expanded="false"></button>
+    <button type="button" class="ib" id="settings-btn" data-i="settings" data-n="Settings"></button>
+  </div>
+</header>
+
+<section id="shelf-view-layer" hidden aria-label="Bookshelf view"></section>
+
+<div id="finder" role="group" aria-label="What was found" hidden>
+  <button type="button" class="ib" id="find-prev" data-i="left" data-n="The one before"></button>
+  <button type="button" id="find-what"></button>
+  <button type="button" class="ib" id="find-next" data-i="right" data-n="The next one"></button>
+  <button type="button" class="ib" id="find-end" data-i="close" data-n="End the search"></button>
+</div>
+
+<section id="empty" hidden>
+  <button type="button" id="empty-add" data-i="plus" data-n="Add books"></button>
+  <button type="button" class="btn" id="empty-new-shelf">+ New Shelf</button>
+  <button type="button" class="btn" id="empty-folder">Add a folder</button>
+  <button type="button" class="btn" id="empty-catalogue">Catalogue</button>
+</section>
+
+<nav id="tray" aria-label="Pages and tools" hidden>
+  <div class="tray-pages">
+    <button type="button" class="ib" id="rb-back" hidden></button>
+    <button type="button" class="ib" id="rb-prev" data-i="left" data-n="Previous page"></button>
+    <button type="button" id="rb-pages" aria-label="Go to a page"><span id="rb-left">1</span><i aria-hidden="true">–</i><span id="rb-right">2</span></button>
+    <button type="button" class="ib" id="rb-next" data-i="right" data-n="Next page"></button>
+  </div>
+  <div class="tray-tools" role="group" aria-label="Tools">
+    <button type="button" id="rb-pen" data-tool="pen" aria-pressed="false"></button>
+    <button type="button" id="rb-pencil" data-tool="pencil" aria-pressed="false"></button>
+    <button type="button" id="rb-yellow" data-tool="yellow" aria-pressed="false"></button>
+    <button type="button" id="rb-pink" data-tool="pink" aria-pressed="false"></button>
+    <button type="button" id="rb-eraser" data-tool="eraser" aria-pressed="false"></button>
+  </div>
+  <div class="tray-more">
+    <button type="button" class="ib" id="rb-undo" data-i="undo" data-n="Undo" disabled></button>
+    <button type="button" class="ib" id="rb-redo" data-i="redo" data-n="Redo" hidden></button>
+    <button type="button" class="ib" id="rb-mag" data-i="glass" data-n="Reading glass" aria-pressed="false"></button>
+  </div>
+</nav>
+<button type="button" id="tray-mini" aria-label="Tools"></button>
+
+<div class="pop menu" id="add-menu" role="menu" hidden tabindex="-1">
+  <label class="add-shelf-row" for="add-shelf-target"><span>Shelf</span><select id="add-shelf-target" aria-label="Target shelf"></select></label>
+  <button type="button" role="menuitem" id="add-new-shelf"><span data-i="plus"></span>New shelf</button>
+  <button type="button" role="menuitem" id="add-catalogue"><span data-i="globe"></span>Catalogue</button>
+  <button type="button" role="menuitem" id="add-files"><span data-i="file"></span>Files</button>
+  <button type="button" role="menuitem" id="add-folder-btn"><span data-i="folder"></span>A folder, as a shelf</button>
+</div>
+
+<div class="pop" id="new-shelf-pop" role="dialog" aria-label="Create a new shelf" hidden tabindex="-1">
+  <div class="pop-title">New shelf</div>
+  <form class="new-shelf-form" id="new-shelf-form" autocomplete="off">
+    <input type="text" id="new-shelf-name" placeholder="Shelf name (e.g. History, Favorites)" aria-label="Shelf name" maxlength="40" enterkeyhint="done">
+    <button type="submit" class="btn" id="new-shelf-submit">Create</button>
+  </form>
+</div>
+
+<div class="pop menu" id="shelf-add-pop" role="menu" hidden tabindex="-1">
+  <div class="pop-title" id="shelf-add-title">Add to shelf</div>
+  <button type="button" role="menuitem" id="shelf-add-files"><span data-i="file"></span>Add Book File(s)</button>
+  <button type="button" role="menuitem" id="shelf-add-folder"><span data-i="folder"></span>Add Folder</button>
+</div>
+
+<div class="pop menu" id="move-shelf-pop" role="menu" hidden tabindex="-1"></div>
+
+<div class="pop" id="arrange-pop" aria-label="Arrange the shelf" hidden tabindex="-1">
+  <div class="seg" id="ap-view" role="group" aria-label="Shelf view">
+    <button type="button" data-view="3d" aria-pressed="true">3D Shelf</button>
+    <button type="button" data-view="grid" aria-pressed="false">Grid</button>
+    <button type="button" data-view="list" aria-pressed="false">List</button>
+  </div>
+  <div class="cols">
+    <div class="menu" id="ap-group" role="radiogroup" aria-label="Group"><h3>Group</h3></div>
+    <div class="menu" id="ap-order" role="radiogroup" aria-label="Order"><h3>Order</h3></div>
+  </div>
+  <div id="ap-shelves" hidden></div>
+</div>
+
+<div class="pop" id="ios-install-pop" role="dialog" aria-label="Install Vellum" hidden tabindex="-1">
+  <div class="ios-head"><strong>Install Vellum</strong><button type="button" class="ib" id="ios-install-close" data-i="close" data-n="Close"></button></div>
+  <p>Tap <strong>Share</strong> in Safari, then choose <strong>Add to Home Screen</strong> for full-screen offline reading.</p>
+</div>
+
+<div class="pop" id="light-pop" aria-label="Light and room" hidden tabindex="-1">
+  <div class="lights" id="lp-lights" role="group" aria-label="Lights"></div>
+  <div id="lp-more"></div>
+  <div id="lp-vig-wrap"></div>
+  <div class="line" id="lp-page"><div id="lp-day"></div><button type="button" class="ib toggle" id="lp-dark" data-i="moon" data-n="Dark pages" aria-pressed="false"></button></div>
+  <div class="room">
+    <div class="swatches" id="lp-wall" role="radiogroup" aria-label="Wall"></div>
+    <div class="swatches s" id="lp-board" role="radiogroup" aria-label="Board"></div>
+  </div>
+</div>
+
+<div class="pop" id="goto" aria-label="Go to a page" hidden tabindex="-1">
+  <div class="goto-track"><input type="range" id="goto-range" min="1" max="2" value="1" aria-label="Page"><div id="goto-flags" aria-hidden="true"></div></div>
+  <div class="goto-num"><input type="text" id="goto-num" inputmode="numeric" enterkeyhint="go" autocomplete="off" aria-label="Page"><span id="goto-of"></span></div>
+  <label class="goto-own"><span>Printed on this page</span><input type="text" id="goto-own" inputmode="numeric" enterkeyhint="done" autocomplete="off"></label>
+</div>
+
+<div class="pop" id="picked" role="group" aria-label="These words" hidden tabindex="-1">
+  <button type="button" class="ib" data-act="copy" data-i="copy" data-n="Copy"></button>
+  <button type="button" class="ib" data-mark="yellow"><i class="dot"></i></button>
+  <button type="button" class="ib" data-mark="pink"><i class="dot"></i></button>
+  <button type="button" class="ib" data-act="find" data-i="loupe" data-n="Find in this book"></button>
+</div>
+
+<div class="pop" id="ink-pop" aria-label="Tool" hidden tabindex="-1"></div>
+
+<aside id="panel" hidden tabindex="-1">
+  <div class="panel-head"><h2 id="panel-name"></h2><div id="panel-tools"></div><button type="button" class="ib" id="panel-close" data-i="close" data-n="Close"></button></div>
+  <div class="panel-body" id="panel-body"></div>
+</aside>
+
+<button type="button" id="flag-tip" hidden></button>
+<div id="toast" role="status" aria-live="polite"><span></span><i></i></div>
+<div id="drop" hidden><span data-i="plus"></span><b id="drop-label"></b></div>
+<input type="file" id="file-input" accept="application/pdf,.pdf,application/epub+zip,.epub,text/plain,.txt,.md,text/xml,.xml,.json,.gz" multiple hidden>
+<input type="file" id="folder-input" webkitdirectory multiple hidden>
+<input type="file" id="cover-input" accept="image/*" hidden>
+<input type="file" id="backup-input" accept=".zip,application/zip" hidden>
+
+<script type="module" src="js/main.js?v=20261228"></script>
+</body>
+</html>
