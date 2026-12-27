@@ -63,6 +63,13 @@ export class UI {
     });
     on('flag-tip', () => this.flagTipGo && this.flagTipGo());
     if ($('overview-btn')) on('overview-btn', () => this.app.toggleOverview && this.app.toggleOverview());
+    if ($('move-book-btn')) {
+      on('move-book-btn', (e) => {
+        e.stopPropagation();
+        const m = this.app.currentMeta();
+        if (m) this.openMoveShelfPop($('move-book-btn'), m);
+      });
+    }
     const rowActions = $('shelf-row-actions');
     if (rowActions) {
       rowActions.addEventListener('click', (e) => {
@@ -290,6 +297,64 @@ export class UI {
     btn.setAttribute('aria-pressed', String(active));
     btn.innerHTML = active ? ICON.focus : ICON.wall;
     nameIt(btn, active ? 'Close-up shelf (0)' : 'Wall overview (0)');
+    this.syncMoveButton();
+    this.syncMoveBar();
+  }
+
+  syncMoveButton() {
+    const btn = $('move-book-btn');
+    if (!btn) return;
+    const app = this.app;
+    const is3d = !this.shelfView || this.shelfView === '3d';
+    const show = !this.reading && is3d && app.metas.length > 0 && (app.shelves || []).length > 0 && !!app.currentMeta();
+    btn.hidden = !show;
+  }
+
+  syncMoveBar() {
+    const bar = $('move-bar');
+    if (!bar) return;
+    const app = this.app;
+    const is3d = !this.shelfView || this.shelfView === '3d';
+    const meta = !this.reading && is3d && app.overviewZoom > 0.3 && app.movingBook ? app.metas.find((m) => m.id === app.movingBook) : null;
+    if (!meta) {
+      bar.hidden = true;
+      if (bar.childElementCount) bar.innerHTML = '';
+      return;
+    }
+    const shelves = app.shelves || [];
+    const cur = meta.shelf || '';
+    const chips = [
+      ...shelves.map((s) => `<button type="button" class="mb-chip" data-mb-shelf="${esc(s.id)}"${s.id === cur ? ' aria-current="true"' : ''}>${esc(s.name)}</button>`),
+      `<button type="button" class="mb-chip" data-mb-shelf=""${!cur ? ' aria-current="true"' : ''}>Not on a shelf</button>`,
+    ].join('');
+    bar.innerHTML =
+      `<span class="mb-title">Move <strong>${esc(meta.title)}</strong> to:</span>` +
+      `<div class="mb-targets">${chips}</div>` +
+      `<button type="button" class="mb-chip" data-mb-open="1">Open</button>` +
+      `<button type="button" class="ib" data-mb-cancel="1" aria-label="Cancel">${ICON.close}</button>`;
+    bar.hidden = false;
+    bar.onclick = async (e) => {
+      const targetBtn = e.target.closest('[data-mb-shelf]');
+      if (targetBtn) {
+        const targetId = targetBtn.dataset.mbShelf || null;
+        const targetName = targetId ? (shelves.find((s) => s.id === targetId)?.name || 'shelf') : 'Not on a shelf';
+        app.setMovingBook(null);
+        if ((meta.shelf || null) !== targetId) {
+          await app.setBookShelf(meta, targetId);
+          this.toast(`Moved to ${targetName}`, 1800);
+        }
+        return;
+      }
+      if (e.target.closest('[data-mb-open]')) {
+        app.setMovingBook(null);
+        app.setOverviewZoom(0);
+        app.openBookById(meta.id);
+        return;
+      }
+      if (e.target.closest('[data-mb-cancel]')) {
+        app.setMovingBook(null);
+      }
+    };
   }
 
   syncShelfRowActions() {

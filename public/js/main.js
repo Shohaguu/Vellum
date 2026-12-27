@@ -113,6 +113,7 @@ class App {
     this.tapMs = 450; // longest press that still counts as a tap
     this.overviewZoom = 0; // 0: close-up shelf view … 1: full multi-row library wall overview
     this.overviewTarget = 0;
+    this.movingBook = null;
     this.touchPts = new Map();
     this.pinchDist0 = 0;
   }
@@ -234,22 +235,22 @@ class App {
     if (this.renderer.getPixelRatio() !== ratio) this.renderer.setPixelRatio(ratio);
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
-    // framing: interpolate smoothly between close-up multi-tier view and full library wall overview
+    // framing: exact original close-up framing by default; smoothly zoom out to library wall when requested
     const tanH = Math.tan((FOV * DEG) / 2);
     const bookH = 24.3 * 0.8;
     const aspect = w / h;
-    const multiTier = this.group === 'shelves';
-    const dH = multiTier ? (24.5 + bookH + 4.5) / (0.86 * 2 * tanH) : bookH / (0.64 * 2 * tanH);
+    const dH = bookH / (0.64 * 2 * tanH);
     const minW = aspect < 0.8 ? 27 : 34;
     const dW = minW / (2 * tanH * aspect);
     const dClose = Math.max(dH, dW);
     const centerPx = h * 0.515;
-    const yClose = multiTier ? -9.35 - 1.5 : ((centerPx - h / 2) / h) * 2 * tanH * dClose;
-    const rowsN = this.shelf && this.shelf.mode === 'case' ? Math.max(2, this.shelf.rows.length) : 1;
-    const wallH = (rowsN - 1) * 24.5 + bookH + 6.5;
-    const dOver = Math.max(dClose * 1.25, wallH / (0.80 * 2 * tanH), dW * 1.15);
-    const yOver = -9.35 + bookH / 2 - 1.4;
-    const zOv = multiTier ? clamp(this.overviewZoom || 0, 0, 1) : 0;
+    const yClose = ((centerPx - h / 2) / h) * 2 * tanH * dClose;
+    const inCase = this.shelf && this.shelf.mode === 'case';
+    const rowsN = inCase ? Math.max(2, this.shelf.rows.length) : 1;
+    const wallH = (rowsN - 1) * 24.5 + bookH + 7.5;
+    const dOver = Math.max(dClose * 1.45, wallH / (0.78 * 2 * tanH), dW * 1.25);
+    const yOver = -9.35 + bookH / 2 - 1.2;
+    const zOv = this.group === 'shelves' ? clamp(this.overviewZoom || 0, 0, 1) : 0;
     const dist = lerp(dClose, dOver, zOv);
     const yOff = lerp(yClose, yOver, zOv);
     this.cameraBase.set(0, yOff, SHELF_Z + dist);
@@ -271,11 +272,21 @@ class App {
     return this.overviewTarget > 0.5;
   }
 
+  setMovingBook(id) {
+    const next = id || null;
+    if (this.movingBook === next) return;
+    this.movingBook = next;
+    if (!next && this.shelf) this.shelf.setDropRow(-1);
+    this.ui && this.ui.syncMoveBar && this.ui.syncMoveBar();
+    this.invalidate();
+  }
+
   setOverviewZoom(v) {
     if (this.group !== 'shelves' || (this.reader && this.reader.isOpen)) return;
     const next = clamp(v, 0, 1);
     if (Math.abs(next - this.overviewTarget) < 0.001) return;
     this.overviewTarget = next;
+    if (next <= 0.3 && this.movingBook) this.setMovingBook(null);
     this.ui && this.ui.syncOverviewButton && this.ui.syncOverviewButton();
     this.invalidate();
   }
@@ -517,6 +528,8 @@ class App {
     this.ui.syncShelfViews && this.ui.syncShelfViews();
     this.ui.syncOverviewButton && this.ui.syncOverviewButton();
     this.ui.syncShelfRowActions && this.ui.syncShelfRowActions();
+    this.ui.syncMoveButton && this.ui.syncMoveButton();
+    this.ui.syncMoveBar && this.ui.syncMoveBar();
   }
 
   arrangeLabel() {
@@ -853,6 +866,7 @@ class App {
 
   onSelect(entry) {
     if (this.peek && this.peek.where === 'shelf' && this.peek.entry !== entry) this.clearPeek();
+    this.ui.syncMoveButton && this.ui.syncMoveButton();
     // its paper's maps, ready by the time it opens: once you've rested on it a moment (not for every book scrolled
     // past, nor at launch)
     clearTimeout(this.paperPrepT);
@@ -1415,7 +1429,15 @@ class App {
     window.addEventListener('pointermove', (e) => this.onPointerMove(e));
     window.addEventListener('pointerup', (e) => this.onPointerUp(e));
     window.addEventListener('pointercancel', (e) => this.onPointerUp(e));
-    c.addEventListener('wheel', (e) => this.onWheel(e), { passive: false });
+    window.addEventListener(
+      'wheel',
+      (e) => {
+        if (this.ui.panelMode || this.ui.popped || (this.ui.shelfView && this.ui.shelfView !== '3d')) return;
+        if (e.target.closest?.('#panel, .pop, #shelf-view-layer, #move-bar')) return;
+        this.onWheel(e);
+      },
+      { passive: false },
+    );
     c.addEventListener('contextmenu', (e) => {
       if (!this.reader.isOpen && this.shelf.mode === 'case') e.preventDefault();
     });
@@ -1687,11 +1709,48 @@ class App {
     if (e.type === 'pointercancel') return;
     // tap / click on the shelf: the face-out book opens; a spine is brought forward first; a section's label
     // brings that section; a shelf's name plate opens the shelf's settings
-    // a flag on the face-out book: the first tap raises it, a second opens the book there
+    // in overview mode: click a book to pick it up, then click any destination shelf (or book/plate on it) to move it there
     const fh = this.shelf.pickFlag(e.clientX, e.clientY);
     if (fh) return void this.flagTap(fh, 'shelf');
     this.clearPeek();
     const hit = this.shelf.pick(this.ndc(e.clientX, e.clientY));
+    if (this.overviewZoom > 0.3 && this.shelf.mode === 'case') {
+      if (this.movingBook) {
+        const movingMeta = this.metas.find((m) => m.id === this.movingBook);
+        const srcRow = movingMeta ? this.shelf.rows.findIndex((r) => r.entries.some((x) => x.meta.id === movingMeta.id)) : -1;
+        if (hit && hit.entry && hit.entry.meta.id === this.movingBook) {
+          this.setMovingBook(null);
+          this.setOverviewZoom(0);
+          this.shelf.selectById(hit.entry.meta.id);
+          return;
+        }
+        let targetRi = -1;
+        if (hit && hit.entry) targetRi = hit.entry.row;
+        else if (hit && hit.plate) targetRi = this.shelf.rows.indexOf(hit.plate.row);
+        else targetRi = this.shelf.rowAtClientY(e.clientY, this.shelf.rowSpacing * 0.58);
+        if (movingMeta && targetRi >= 0 && targetRi < this.shelf.rows.length && targetRi !== srcRow) {
+          const targetRow = this.shelf.rows[targetRi];
+          this.setMovingBook(null);
+          this.setBookShelf(movingMeta, targetRow.shelfId || null).then(() => {
+            this.ui.toast(`Moved to ${targetRow.label || 'Not on a shelf'}`, 1800);
+          });
+          return;
+        }
+        this.setMovingBook(null);
+        return;
+      }
+      if (!hit) return;
+      if (hit.tab) return void this.shelf.select(hit.tab.section.from);
+      if (hit.plate) {
+        const ri = this.shelf.rows.indexOf(hit.plate.row);
+        if (ri >= 0) this.shelf.goToRow(ri);
+        this.setOverviewZoom(0);
+        return;
+      }
+      this.setMovingBook(hit.entry.meta.id);
+      this.shelf.selectById(hit.entry.meta.id);
+      return;
+    }
     if (!hit) return;
     if (hit.tab) return void this.shelf.select(hit.tab.section.from);
     if (hit.plate) return void this.ui.openShelfPanel(hit.plate.row);
@@ -1746,6 +1805,15 @@ class App {
 
   shelfHover(x, y) {
     const hit = this.shelf.pickFlag(x, y) || this.shelf.pick(this.ndc(x, y));
+    if (this.overviewZoom > 0.3 && this.movingBook && this.shelf.mode === 'case') {
+      const srcRi = this.shelf.rows.findIndex((r) => r.entries.some((e) => e.meta.id === this.movingBook));
+      const rowHit = hit && hit.entry ? hit.entry.row : hit && hit.plate ? this.shelf.rows.indexOf(hit.plate.row) : this.shelf.rowAtClientY(y, this.shelf.rowSpacing * 0.58);
+      const targetRi = rowHit >= 0 && rowHit !== srcRi ? rowHit : -1;
+      this.shelf.setDropRow(targetRi);
+      this.canvas.style.cursor = hit || targetRi >= 0 ? 'pointer' : 'default';
+      return;
+    }
+    this.shelf.setDropRow(-1);
     this.canvas.style.cursor = hit ? 'pointer' : 'default';
   }
 
@@ -1759,13 +1827,12 @@ class App {
     const dx = e.deltaMode === 1 ? e.deltaX * 30 : e.deltaX;
     // Ctrl/Cmd + Scroll smoothly zooms between close-up shelf view and full multi-row library wall overview
     if (this.shelf.mode === 'case' && (e.ctrlKey || e.metaKey)) {
-      const step = Math.sign(dy) * Math.min(0.45, Math.max(0.06, Math.abs(dy) * 0.0048));
+      const step = Math.sign(dy) * Math.min(0.45, Math.max(0.1, Math.abs(dy) * 0.0055));
       this.setOverviewZoom(this.overviewTarget + step);
       return;
     }
-    // in the bookcase, vertical scroll glides smoothly between stacked genre shelves; Shift+wheel or horizontal scrolls books
+    // in the bookcase, vertical scroll glides smoothly between stacked shelves; Shift+wheel or horizontal scrolls books
     if (this.shelf.mode === 'case' && !e.shiftKey && !e.ctrlKey && Math.abs(dy) > Math.abs(dx) * 1.2) {
-      if (this.overviewTarget > 0.3) this.setOverviewZoom(0);
       this.shelf.rowWheel(dy);
       return;
     }
@@ -1781,6 +1848,7 @@ class App {
     if (this.reader.isOpen && !READING_KEYS.has(e.key)) this.ui.pokeChrome();
     if (e.key === 'Escape') {
       if (this.ui.escape()) return;
+      if (this.movingBook) return this.setMovingBook(null);
       if (this.peek) return this.clearPeek();
       if (this.magnifier.enabled && this.reader.isOpen) return this.toggleMagnifier();
       if (!this.reader.isOpen && this.overviewTarget > 0.01) return this.setOverviewZoom(0);

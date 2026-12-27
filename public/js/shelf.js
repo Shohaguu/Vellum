@@ -679,11 +679,11 @@ export class Shelf {
     return app.camera.position.y + (app.height / 2 - clientY) * app.worldPerPx(SHELF_Z);
   }
 
-  /** Closest visible row index for a screen pixel Y (used by cross-shelf drag and OS file drop). */
-  rowAtClientY(clientY) {
-    if (this.mode !== 'case' || !this.rows.length) return this.r;
+  /** Closest visible row index for a screen pixel Y (used by cross-shelf drag, click-to-move, and OS file drop). */
+  rowAtClientY(clientY, maxDist = Infinity) {
+    if (this.mode !== 'case' || !this.rows.length) return -1;
     const wy = this.worldYAt(clientY);
-    let best = 0;
+    let best = -1;
     let bestD = Infinity;
     for (let ri = 0; ri < this.rows.length; ri++) {
       const center = (this.rowPos - ri) * this.rowSpacing + BASE_Y + 9.2;
@@ -693,7 +693,7 @@ export class Shelf {
         best = ri;
       }
     }
-    return best;
+    return bestD <= maxDist ? best : -1;
   }
 
   setDropRow(ri) {
@@ -1009,9 +1009,10 @@ export class Shelf {
     // while a book is being carried)
     const smoothT = this.gliding ? 0.36 : this.dragging ? 0.12 : 0.2;
     const faceAllowed = current && !this.lift;
+    const movingId = overview > 0.3 ? app.movingBook : null;
     for (let i = 0; i < n; i++) {
       const e = row.entries[i];
-      const f = faceAllowed ? smoothstep(0, 1, clamp(1 - Math.abs(i - pc), 0, 1)) : 0;
+      const f = e.meta.id === movingId ? 1 : faceAllowed ? smoothstep(0, 1, clamp(1 - Math.abs(i - pc), 0, 1)) : 0;
       const target = (Math.PI / 2) * (1 - f);
       const prev = e.yaw;
       e.yaw = dt > 0 ? smoothDamp(e.yaw, target, e.yawV, smoothT, dt) : target;
@@ -1020,7 +1021,7 @@ export class Shelf {
       const dist = Math.abs(i - pc);
       // (the shelf you look at lets go of covers far from the middle too: before, only other shelves did, so
       // browsing a long shelf kept every cover passed on the GPU)
-      if (current && dist < 4.5) this.ensureCover(e);
+      if ((current && dist < 4.5) || e.meta.id === movingId) this.ensureCover(e);
       else if (e.coverState === 'ready' && (current ? dist > 8 : Math.abs(ri - this.rowPos) > 1.2)) this.releaseCover(e);
     }
 
@@ -1066,6 +1067,9 @@ export class Shelf {
         y = cross ? this.lift.worldY : y + 1.4;
         pz += cross ? 5.2 : 2.4;
         moving = true;
+      } else if (e.meta.id === movingId) {
+        y += 2.2;
+        pz += 3.5;
       }
       e.slot.position.set(px, y, pz);
       e.slot.rotation.y = e.meta.rtl ? Math.PI - e.yaw : e.yaw; // (read from the right: its front is where others have their back)

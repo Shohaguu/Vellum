@@ -2534,4 +2534,64 @@ body[data-view='list'] #shelf-row-actions {
   background: color-mix(in srgb, var(--panel) 88%, transparent);
   box-shadow: 0 0 0 0.5px color-mix(in srgb, var(--fg) 18%, transparent);
 }
+#move-bar {
+  position: fixed;
+  left: 50%;
+  bottom: calc(var(--b) + 18px);
+  transform: translateX(-50%);
+  z-index: 12;
+  max-width: min(92vw, 720px);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 9px 12px 9px 16px;
+  border-radius: 22px;
+  background: var(--panel);
+  box-shadow: var(--lift);
+  font: 400 13.5px/1.2 var(--ui);
+}
+#move-bar[hidden] {
+  display: none;
+}
+#move-bar .mb-title {
+  color: var(--text2);
+  max-width: 240px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#move-bar .mb-title strong {
+  color: var(--fg);
+  font-weight: 500;
+}
+#move-bar .mb-targets {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+#move-bar .mb-chip {
+  height: 30px;
+  padding: 0 11px;
+  border-radius: 15px;
+  font: 500 12.5px/1 var(--ui);
+  color: var(--fg);
+  background: color-mix(in srgb, var(--fg) 8%, transparent);
+  transition: background 0.14s ease;
+}
+#move-bar .mb-chip[aria-current='true'] {
+  background: color-mix(in srgb, var(--fg) 18%, transparent);
+  opacity: 0.6;
+}
+@media (hover: hover) {
+  #move-bar .mb-chip:hover {
+    background: color-mix(in srgb, var(--fg) 16%, transparent);
+  }
+}
+#move-bar .ib {
+  min-width: 34px;
+  height: 34px;
+}
 
