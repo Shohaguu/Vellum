@@ -18,6 +18,7 @@
   "build": {
     "appId": "com.shohag.vellum",
     "productName": "Vellum",
+    "compression": "maximum",
     "directories": {
       "output": "release/win"
     },
@@ -28,19 +29,9 @@
     ],
     "win": {
       "target": [
-        {
-          "target": "nsis",
-          "arch": [
-            "x64"
-          ]
-        },
-        {
-          "target": "portable",
-          "arch": [
-            "x64"
-          ]
-        }
+        "nsis"
       ],
+      "artifactName": "Vellum-Setup.exe",
       "icon": "public/icons/icon-512.png"
     },
     "nsis": {
