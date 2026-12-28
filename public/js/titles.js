@@ -85,10 +85,14 @@ void main() {
 const pen = document.createElement('canvas').getContext('2d');
 
 export class Titles {
-  constructor(app) {
+  constructor(app, { overviewRow = false } = {}) {
     this.app = app;
+    this.overviewRow = overviewRow;
     this.group = new THREE.Group();
-    this.group.renderOrder = -5;
+    this.order = overviewRow ? 40 : -5;
+    this.depthTest = !overviewRow;
+    this.alpha = 1;
+    this.group.renderOrder = this.order;
     this.list = [];
     this.look = LOOK;
     this.shared = {
@@ -145,6 +149,35 @@ export class Titles {
       this.measure();
     }
     this.p = -1;
+  }
+
+  /** Position & style one row's titles dynamically in library-wall overview mode. */
+  setRowLayout({ em, linePx, depthTest = false, renderOrder = 40, alpha = 1 } = {}) {
+    const { width: W, height: H } = this.app;
+    this.shared.view.value.set(W / 2, H / 2);
+    this.shared.line.value = Math.round(linePx);
+    const z = SHELF_Z - 4;
+    this.shared.room.value.set(this.app.cameraBase.x, this.app.cameraBase.y, z, this.app.worldPerPx(z));
+    const qEm = Math.round(clamp(em, 14, 132));
+    if (qEm !== this.em) {
+      this.em = qEm;
+      for (const t of this.list) this.drop(t);
+      this.measure();
+      this.p = -1;
+    }
+    if (alpha !== this.alpha || depthTest !== this.depthTest || renderOrder !== this.order) {
+      this.alpha = alpha;
+      this.depthTest = depthTest;
+      this.order = renderOrder;
+      this.group.renderOrder = renderOrder;
+      for (const t of this.list) {
+        if (t.mesh) {
+          t.mesh.renderOrder = renderOrder;
+          t.mesh.material.depthTest = depthTest;
+        }
+      }
+      this.p = -1;
+    }
   }
 
   measure() {
@@ -224,13 +257,14 @@ export class Titles {
       vertexShader: VERT,
       fragmentShader: FRAG,
       transparent: true,
+      depthTest: this.depthTest,
       depthWrite: false,
       side: THREE.DoubleSide,
       uniforms: { ...this.shared, run: v(), fold: v(), cardR: v(), cardI: v(), roman: { value: null }, italic: { value: null }, chosen: { value: 0 }, show: { value: 0 } },
     });
     t.mesh = new THREE.Mesh(g, mat);
     t.mesh.frustumCulled = false;
-    t.mesh.renderOrder = -5;
+    t.mesh.renderOrder = this.order;
     this.group.add(t.mesh);
   }
 
@@ -243,6 +277,11 @@ export class Titles {
     }
     t.tex.forEach((x) => x && x.dispose());
     t.tex = [null, null];
+  }
+
+  dispose() {
+    for (const t of this.list) this.drop(t);
+    this.list = [];
   }
 
   /** Follow the shelf (p: where it stands, in books). True while there is something to draw. */
@@ -259,7 +298,7 @@ export class Titles {
       this.fresh = Math.max(0, this.fresh - dt * 4.5);
       busy = true;
     }
-    this.group.visible = this.away < 0.995 && list.length > 0;
+    this.group.visible = this.away < 0.995 && list.length > 0 && this.alpha > 0.005;
     if (!this.group.visible) return was !== this.away;
     const ink = app.palette.fg;
     if (!ink.equals(this.inkWas || (this.inkWas = new THREE.Color(-1, 0, 0)))) {
@@ -340,8 +379,10 @@ export class Titles {
       const g = this.away;
       const size = t.size * (1 - 0.5 * g * t.f);
       q.run.value.set(c - (t.long * size) / t.size / 2 + side * g * app.width * 0.35, size, g * t.f * em * 0.9 + this.fresh * -0.12 * em, deep);
-      q.show.value = lerp(pale, 1, t.f) * (1 - this.fresh) * (1 - smoothstep(0.1, t.f > 0.5 ? 0.95 : 0.7, g));
+      q.show.value = lerp(pale, 1, t.f) * (1 - this.fresh) * (1 - smoothstep(0.1, t.f > 0.5 ? 0.95 : 0.7, g)) * this.alpha;
       q.chosen.value = t.f;
+      t.mesh.renderOrder = this.order;
+      t.mesh.material.depthTest = this.depthTest;
       t.mesh.visible = q.show.value > 0.004;
     }
     for (let i = 0; i < n; i++) if ((i < from || i > to) && (list[i].mesh || list[i].tex[0] || list[i].tex[1])) this.drop(list[i]);
@@ -350,7 +391,8 @@ export class Titles {
 
   /** Where they stand in the room, for what passes in front of them: behind every book on the shelf. */
   depth() {
-    return _v.set(0, 0, SHELF_Z - 16).project(this.app.camera).z;
+    const z = this.depthTest ? SHELF_Z - 16 : SHELF_Z - 4;
+    return _v.set(0, 0, z).project(this.app.camera).z;
   }
 }
 const _v = new THREE.Vector3();

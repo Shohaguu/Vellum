@@ -42,7 +42,7 @@ const BUILD_PER_FRAME = 2;
 const BLACK = new THREE.Color(0);
 
 function newRow(src = {}) {
-  return { key: 'all', label: '', shelfId: null, entries: [], sections: null, editableSections: false, p: 0, pTarget: 0, pv: { v: 0 }, selected: -1, deco: null, ...src };
+  return { key: 'all', label: '', shelfId: null, isMain: false, entries: [], sections: null, editableSections: false, p: 0, pTarget: 0, pv: { v: 0 }, selected: -1, gliding: false, wheelTimer: 0, deco: null, ...src };
 }
 
 export class Shelf {
@@ -61,6 +61,9 @@ export class Shelf {
     this.rowDragging = false;
     this.dragging = false;
     this.gliding = false;
+    this.hoverRow = -1;
+    this.dragRow = -1;
+    this.wheelRow = -1;
     this.wheelTimer = 0;
     this.lastStep = 0;
     this.openGap = 0; // 0..1 how far the neighbours are pushed apart for an open book
@@ -147,6 +150,7 @@ export class Shelf {
         key: lr.key,
         label: lr.label || '',
         shelfId: lr.shelfId ?? null,
+        isMain: !!lr.isMain,
         entries,
         sections: lr.sections ? lr.sections.map((x) => ({ ...x })) : null,
         editableSections: !!lr.editableSections,
@@ -164,7 +168,10 @@ export class Shelf {
         this.disposeEntry(e);
         this.all.delete(id);
       }
-    for (const r of this.rows) this.disposeDeco(r);
+    for (const r of this.rows) {
+      clearTimeout(r.wheelTimer);
+      this.disposeDeco(r);
+    }
     this.rows = rows.length ? rows : [newRow()];
     this.mode = layout.mode;
     // the current row: the one holding the book asked for, else the same shelf as before, else the first
@@ -175,6 +182,9 @@ export class Shelf {
     this.rowPos = r;
     this.rowV.v = 0;
     this.lift = null;
+    this.dragRow = -1;
+    this.wheelRow = -1;
+    this.dragging = false;
     // books not in the current row stand as spines from the start
     this.rows.forEach((row, ri) =>
       row.entries.forEach((e, i) => {
@@ -439,7 +449,7 @@ export class Shelf {
         deco.labels.push(m);
       });
     }
-    if (this.mode === 'case' && row.shelfId) {
+    if (this.mode === 'case' && row.label) {
       const m = makeLabel(labelText(row.label) || 'Shelf', LABEL_H * 1.15, { strong: true });
       m.userData.plate = { row };
       this.group.add(m);
@@ -537,14 +547,23 @@ export class Shelf {
     return this.entries.length;
   }
 
-  select(i, { instant = false } = {}) {
-    if (!this.entries.length) return;
-    i = clamp(Math.round(i), 0, this.entries.length - 1);
-    this.pTarget = i;
-    this.gliding = true;
+  setHoverRow(ri) {
+    const next = this.mode === 'case' && ri >= 0 && ri < this.rows.length ? ri : -1;
+    if (this.hoverRow === next) return;
+    this.hoverRow = next;
+    this.app.invalidate();
+  }
+
+  select(i, { instant = false, row = this.r } = {}) {
+    const r = this.rows[row];
+    if (!r || !r.entries.length) return;
+    i = clamp(Math.round(i), 0, r.entries.length - 1);
+    r.pTarget = i;
+    r.gliding = true;
+    if (row === this.r) this.gliding = true;
     if (instant) {
-      this.p = i;
-      this.pv.v = 0;
+      r.p = i;
+      r.pv.v = 0;
     }
     this.app.invalidate();
   }
@@ -554,7 +573,7 @@ export class Shelf {
     const ri = this.rows.findIndex((r) => r.entries.some((e) => e.meta.id === id));
     if (ri < 0) return false;
     if (ri !== this.r) this.goToRow(ri);
-    this.select(this.entries.findIndex((e) => e.meta.id === id));
+    this.select(this.entries.findIndex((e) => e.meta.id === id), { row: ri });
     return true;
   }
 
@@ -565,37 +584,52 @@ export class Shelf {
     this.select(Math.round(this.pTarget) + dir);
   }
 
-  wheel(delta) {
-    if (!this.entries.length) return;
-    this.gliding = false;
-    this.pTarget = clamp(this.pTarget + delta * 0.0042, -0.35, this.entries.length - 1 + 0.35);
-    clearTimeout(this.wheelTimer);
-    this.wheelTimer = setTimeout(() => {
-      this.select(Math.round(this.pTarget));
+  wheel(delta, rowIndex = this.r) {
+    const ri = clamp(Math.round(rowIndex), 0, this.rows.length - 1);
+    const r = this.rows[ri];
+    if (!r || !r.entries.length) return;
+    this.wheelRow = ri;
+    r.gliding = false;
+    if (ri === this.r) this.gliding = false;
+    r.pTarget = clamp(r.pTarget + delta * 0.0042, -0.35, r.entries.length - 1 + 0.35);
+    clearTimeout(r.wheelTimer);
+    r.wheelTimer = setTimeout(() => {
+      if (this.wheelRow === ri) this.wheelRow = -1;
+      this.select(Math.round(r.pTarget), { row: ri });
     }, 140);
     this.app.invalidate();
   }
 
-  dragStart() {
+  dragStart(rowIndex = this.r) {
+    const ri = clamp(Math.round(rowIndex), 0, this.rows.length - 1);
+    const r = this.rows[ri];
     this.dragging = true;
-    this.dragP0 = this.pTarget;
-    this.gliding = false;
+    this.dragRow = ri;
+    this.dragP0 = r ? r.pTarget : 0;
+    if (r) r.gliding = false;
+    if (ri === this.r) this.gliding = false;
   }
 
   dragMove(dxPx) {
     if (!this.dragging) return;
+    const r = this.rows[this.dragRow];
+    if (!r || !r.entries.length) return;
     const worldPerPx = this.app.worldPerPx(SHELF_Z);
     const pitch = 3.06; // world units per spine
-    this.pTarget = clamp(this.dragP0 - (dxPx * worldPerPx) / pitch, -0.45, this.entries.length - 1 + 0.45);
+    r.pTarget = clamp(this.dragP0 - (dxPx * worldPerPx) / pitch, -0.45, r.entries.length - 1 + 0.45);
     this.app.invalidate();
   }
 
   dragEnd(vxPx) {
     if (!this.dragging) return;
+    const ri = this.dragRow;
     this.dragging = false;
+    this.dragRow = -1;
+    const r = this.rows[ri];
+    if (!r || !r.entries.length) return;
     const worldPerPx = this.app.worldPerPx(SHELF_Z);
     const fling = (-vxPx * worldPerPx) / 3.06; // books per second
-    this.select(Math.round(this.pTarget + fling * 0.22));
+    this.select(Math.round(r.pTarget + fling * 0.22), { row: ri });
   }
 
   // the bookcase: up and down between shelves
@@ -985,30 +1019,32 @@ export class Shelf {
     this.updateDeco(row, rowY, visible, highlighted);
     if (!n) return false;
     let moving = false;
-    if (current) {
+    const activeDrag = this.dragging && this.dragRow === ri;
+    const isWheelRow = this.wheelRow === ri;
+    const needsEase = current || activeDrag || isWheelRow || row.gliding || Math.abs(row.p - row.pTarget) > 1e-5 || Math.abs(row.pv.v) > 1e-4;
+    if (needsEase) {
       const before = row.p;
-      if (dt > 0) row.p = smoothDamp(row.p, row.pTarget, row.pv, this.dragging ? 0.06 : this.gliding ? 0.22 : 0.12, dt);
+      const dampTime = activeDrag ? 0.06 : row.gliding ? 0.22 : 0.12;
+      if (dt > 0) row.p = smoothDamp(row.p, row.pTarget, row.pv, dampTime, dt);
       if (Math.abs(row.p - before) > 1e-5) moving = true;
       if (Math.abs(row.p - row.pTarget) < 0.0005 && Math.abs(row.pv.v) < 0.001) {
         row.p = row.pTarget;
-        this.gliding = false;
+        row.gliding = false;
+        if (current) this.gliding = false;
       }
     }
     const pc = clamp(row.p, 0, n - 1);
 
     // selection follows the nearest book
-    if (current) {
-      const sel = clamp(Math.round(pc), 0, n - 1);
-      if (sel !== row.selected) {
-        row.selected = sel;
-        this.onSelect && this.onSelect(row.entries[sel], sel);
-      }
+    const sel = clamp(Math.round(pc), 0, n - 1);
+    if (sel !== row.selected) {
+      row.selected = sel;
+      if (current) this.onSelect && this.onSelect(row.entries[sel], sel);
     }
 
-    // yaws: face-out amount from distance to the continuous position (only on the current shelf, and not
-    // while a book is being carried)
-    const smoothT = this.gliding ? 0.36 : this.dragging ? 0.12 : 0.2;
-    const faceAllowed = current && !this.lift;
+    // yaws: face-out amount from distance to the continuous position (scoped strictly to the active/dragged row)
+    const smoothT = row.gliding ? 0.36 : activeDrag ? 0.12 : 0.2;
+    const faceAllowed = (current || activeDrag || isWheelRow) && !this.lift;
     const movingId = overview > 0.3 ? app.movingBook : null;
     for (let i = 0; i < n; i++) {
       const e = row.entries[i];
@@ -1017,12 +1053,10 @@ export class Shelf {
       const prev = e.yaw;
       e.yaw = dt > 0 ? smoothDamp(e.yaw, target, e.yawV, smoothT, dt) : target;
       if (Math.abs(e.yaw - prev) > 1e-5) moving = true;
-      // lazily hold covers for books near the centre of the current shelf
+      // lazily hold covers for books near the centre of the active or interacted shelf
       const dist = Math.abs(i - pc);
-      // (the shelf you look at lets go of covers far from the middle too: before, only other shelves did, so
-      // browsing a long shelf kept every cover passed on the GPU)
-      if ((current && dist < 4.5) || e.meta.id === movingId) this.ensureCover(e);
-      else if (e.coverState === 'ready' && (current ? dist > 8 : Math.abs(ri - this.rowPos) > 1.2)) this.releaseCover(e);
+      if (((current || activeDrag || isWheelRow || this.hoverRow === ri) && dist < 4.5) || e.meta.id === movingId) this.ensureCover(e);
+      else if (e.coverState === 'ready' && (current ? dist > 8 : Math.abs(ri - this.rowPos) > 1.2 && overview <= 0.1)) this.releaseCover(e);
     }
 
     // footprints, with a gap between sections
@@ -1045,7 +1079,6 @@ export class Shelf {
     const fr = pc - i0;
     const cx = centers[i0] + (centers[i1] - centers[i0]) * fr;
     const gap = current ? this.openGapWidth * this.openGap : 0;
-    const sel = row.selected;
     for (let i = 0; i < n; i++) {
       const e = row.entries[i];
       e.row = ri;
@@ -1143,32 +1176,51 @@ export class Shelf {
     if (!row.entries.length) for (const b of d.ends) b.visible = false;
   }
 
-  /** Screen-space positions for per-shelf `+` buttons aligned cleanly beside each shelf label plate. */
+  /** Screen-space positions for per-shelf inline controls aligned cleanly beside each shelf label plate. */
   rowPlateAnchors() {
     if (this.mode !== 'case' || (this.app.reader && this.app.reader.isOpen)) return [];
     const app = this.app;
     const out = [];
-    const v = new THREE.Vector3();
+    const vL = new THREE.Vector3();
+    const vR = new THREE.Vector3();
+    const tanH = Math.tan(((app.camera.fov * Math.PI) / 180) / 2);
+    const halfW = tanH * (app.cameraBase.z - FRONT_Z) * (app.width / app.height);
     for (let ri = 0; ri < this.rows.length; ri++) {
       const row = this.rows[ri];
-      if (!row.shelfId) continue;
       const d = row.deco;
       const visible = d && d.plank ? d.plank.visible : d && d.plate ? d.plate.visible : true;
       if (!visible) continue;
       const rowY = (this.rowPos - ri) * this.rowSpacing;
       const t = d && d.plank ? d.plank.userData.thickness : 1.3;
+      const py = rowY + BASE_Y - t / 2;
       if (d && d.plate && d.plate.visible) {
         const half = (d.plate.userData.width * d.plate.scale.x) / 2;
-        v.set(d.plate.position.x + half, d.plate.position.y, FRONT_Z + 0.04);
+        vL.set(d.plate.position.x - half, d.plate.position.y, FRONT_Z + 0.04);
+        vR.set(d.plate.position.x + half, d.plate.position.y, FRONT_Z + 0.04);
       } else {
-        const halfW = Math.tan(((app.camera.fov * Math.PI) / 180) / 2) * (app.cameraBase.z - FRONT_Z) * (app.width / app.height);
-        v.set(app.cameraBase.x - halfW * 0.9, rowY + BASE_Y - t / 2, FRONT_Z + 0.04);
+        const baseX = app.cameraBase.x - halfW * 0.9;
+        vL.set(baseX, py, FRONT_Z + 0.04);
+        vR.set(baseX, py, FRONT_Z + 0.04);
       }
-      v.project(app.camera);
-      const x = (v.x * 0.5 + 0.5) * app.width + 12;
-      const y = (-v.y * 0.5 + 0.5) * app.height;
+      vL.project(app.camera);
+      vR.project(app.camera);
+      const plateLeftX = (vL.x * 0.5 + 0.5) * app.width;
+      const plateRightX = (vR.x * 0.5 + 0.5) * app.width;
+      const x = plateRightX + 10;
+      const y = (-vR.y * 0.5 + 0.5) * app.height;
       if (y < 52 || y > app.height - 16) continue;
-      out.push({ ri, shelfId: row.shelfId, label: row.label, x, y });
+      out.push({
+        ri,
+        key: row.key,
+        shelfId: row.shelfId || null,
+        isMain: !!row.isMain,
+        label: row.label || 'Main shelf',
+        bookCount: row.entries.length,
+        plateLeftX,
+        plateRightX,
+        x,
+        y,
+      });
     }
     return out;
   }

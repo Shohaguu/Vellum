@@ -24,6 +24,7 @@ const POPS = {
   'ink-pop': null,
   'shelf-add-pop': null,
   'move-shelf-pop': null,
+  'delete-shelf-pop': null,
   'new-shelf-pop': 'new-shelf-btn',
 };
 
@@ -73,12 +74,46 @@ export class UI {
     const rowActions = $('shelf-row-actions');
     if (rowActions) {
       rowActions.addEventListener('click', (e) => {
-        const b = e.target.closest('.shelf-add-btn');
-        if (!b) return;
+        const ctl = e.target.closest('.shelf-row-ctl');
+        const btn = e.target.closest('.shelf-act-btn');
+        if (!ctl || !btn) return;
         e.stopPropagation();
-        this.openShelfAddPop(b, b.dataset.shelfId || null, b.dataset.shelfLabel || 'Shelf');
+        const act = btn.dataset.act;
+        if (act === 'rename') {
+          this.startInlineRename(ctl.dataset.rowKey);
+        } else if (act === 'add') {
+          this.openShelfAddPop(btn, ctl.dataset.shelfId || null, ctl.dataset.shelfLabel || 'Shelf');
+        } else if (act === 'delete') {
+          this.openDeleteShelfPop(btn, ctl.dataset.shelfId, ctl.dataset.shelfLabel || 'Shelf', Number(ctl.dataset.bookCount || 0));
+        }
       });
     }
+    this.editingRowKey = null;
+    this.deleteShelfTarget = null;
+    if ($('del-shelf-keep')) {
+      on('del-shelf-keep', async () => {
+        const t = this.deleteShelfTarget;
+        this.closePopovers();
+        if (!t || !t.id) return;
+        await this.app.deleteShelf(t.id, false);
+        this.toast(`Removed "${t.label}" (books kept)`, 2000);
+        this.syncArrangePop && this.syncArrangePop();
+        this.syncShelfViews && this.syncShelfViews();
+      });
+    }
+    if ($('del-shelf-all')) {
+      on('del-shelf-all', async () => {
+        const t = this.deleteShelfTarget;
+        this.closePopovers();
+        if (!t || !t.id) return;
+        await this.app.deleteShelf(t.id, true);
+        this.toast(`Deleted "${t.label}"`, 2200);
+        this.syncArrangePop && this.syncArrangePop();
+        this.syncShelfViews && this.syncShelfViews();
+      });
+    }
+    if ($('del-shelf-cancel')) on('del-shelf-cancel', () => this.closePopovers());
+
     this.shelfAddTarget = null;
     if ($('shelf-add-files')) {
       on('shelf-add-files', () => {
@@ -234,6 +269,21 @@ export class UI {
     if (this.pop('shelf-add-pop', true, anchor)) this.placePop();
   }
 
+  /** Confirmation menu with two explicit options for deleting a shelf. */
+  openDeleteShelfPop(anchor, shelfId, label = 'Shelf', bookCount = 0) {
+    if (!anchor || !shelfId) return;
+    if (this.popped && this.popped.id === 'delete-shelf-pop' && this.popped.by === anchor) {
+      this.shut('delete-shelf-pop');
+      return;
+    }
+    this.deleteShelfTarget = { id: shelfId, label, bookCount };
+    const title = $('delete-shelf-title');
+    if (title) title.textContent = `Delete "${label}"?`;
+    const sub = $('delete-shelf-sub');
+    if (sub) sub.textContent = bookCount ? `Contains ${books(bookCount)}. Choose what happens to its books:` : 'This shelf has no books yet.';
+    if (this.pop('delete-shelf-pop', true, anchor)) this.placePop();
+  }
+
   /** Open the custom shelf creation popover anchored to the triggering button. */
   openNewShelfPop(anchor) {
     const by = anchor || $('new-shelf-btn');
@@ -357,42 +407,163 @@ export class UI {
     };
   }
 
+  ensureInlineRenameForm() {
+    const wrap = $('shelf-row-actions');
+    if (!wrap) return null;
+    let form = $('shelf-inline-edit');
+    if (form) return form;
+    form = document.createElement('form');
+    form.id = 'shelf-inline-edit';
+    form.className = 'shelf-inline-edit';
+    form.hidden = true;
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.id = 'shelf-inline-input';
+    input.maxLength = 40;
+    input.autocomplete = 'off';
+    input.setAttribute('aria-label', 'Rename shelf');
+    input.setAttribute('enterkeyhint', 'done');
+    form.appendChild(input);
+    wrap.appendChild(form);
+
+    let done = false;
+    const finish = async (save) => {
+      if (done) return;
+      done = true;
+      const key = this.editingRowKey;
+      const raw = input.value.trim();
+      const prev = input.dataset.origLabel || '';
+      this.editingRowKey = null;
+      form.hidden = true;
+      if (save && raw && raw !== prev && key && this.app.shelf) {
+        const row = this.app.shelf.rows.find((r) => r.key === key);
+        if (row) {
+          if (row.shelfId) this.app.renameShelf(row.shelfId, raw);
+          else await this.app.nameMainShelf(raw);
+          this.syncShelfViews && this.syncShelfViews();
+          this.syncArrangePop && this.syncArrangePop();
+        }
+      }
+      this.syncShelfRowActions();
+      requestAnimationFrame(() => (done = false));
+    };
+
+    form.addEventListener('submit', (e) => {
+      e.preventDefault();
+      finish(true);
+    });
+    input.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        finish(false);
+      }
+    });
+    input.addEventListener('blur', () => finish(true));
+    return form;
+  }
+
+  startInlineRename(rowKey) {
+    if (!rowKey || !this.app.shelf) return;
+    const row = this.app.shelf.rows.find((r) => r.key === rowKey);
+    if (!row) return;
+    this.closePopovers();
+    const form = this.ensureInlineRenameForm();
+    if (!form) return;
+    const input = $('shelf-inline-input');
+    this.editingRowKey = rowKey;
+    input.value = row.label || 'Main shelf';
+    input.dataset.origLabel = row.label || '';
+    form.hidden = false;
+    this.syncShelfRowActions();
+    requestAnimationFrame(() => {
+      input.focus();
+      input.select();
+    });
+  }
+
   syncShelfRowActions() {
     const wrap = $('shelf-row-actions');
     if (!wrap) return;
     const is3d = !this.shelfView || this.shelfView === '3d';
     const anchors = !this.reading && is3d && this.app.shelf ? this.app.shelf.rowPlateAnchors() : [];
     if (!anchors.length) {
-      if (wrap.childElementCount) wrap.innerHTML = '';
+      this.editingRowKey = null;
+      for (const el of [...wrap.children]) if (el.id !== 'shelf-inline-edit') el.remove();
+      const form = $('shelf-inline-edit');
+      if (form) form.hidden = true;
       wrap.hidden = true;
       return;
     }
     wrap.hidden = false;
     const existing = new Map();
-    for (const el of wrap.children) existing.set(el.dataset.shelfId, el);
+    for (const el of wrap.children) if (el.classList.contains('shelf-row-ctl')) existing.set(el.dataset.rowKey, el);
     const keep = new Set();
+    let activeEditAnchor = null;
     for (const a of anchors) {
-      keep.add(a.shelfId);
-      let btn = existing.get(a.shelfId);
-      if (!btn) {
-        btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = 'shelf-add-btn';
-        btn.dataset.shelfId = a.shelfId;
-        btn.setAttribute('aria-haspopup', 'menu');
-        btn.setAttribute('aria-expanded', 'false');
-        btn.innerHTML = ICON.plus;
-        wrap.appendChild(btn);
+      keep.add(a.key);
+      if (this.editingRowKey === a.key) activeEditAnchor = a;
+      let ctl = existing.get(a.key);
+      if (!ctl) {
+        ctl = document.createElement('div');
+        ctl.className = 'shelf-row-ctl';
+        ctl.dataset.rowKey = a.key;
+
+        const ren = document.createElement('button');
+        ren.type = 'button';
+        ren.className = 'shelf-act-btn shelf-rename-btn';
+        ren.dataset.act = 'rename';
+        ren.innerHTML = ICON.mark;
+
+        const add = document.createElement('button');
+        add.type = 'button';
+        add.className = 'shelf-act-btn shelf-add-btn';
+        add.dataset.act = 'add';
+        add.setAttribute('aria-haspopup', 'menu');
+        add.setAttribute('aria-expanded', 'false');
+        add.innerHTML = ICON.plus;
+
+        const del = document.createElement('button');
+        del.type = 'button';
+        del.className = 'shelf-act-btn shelf-del-btn';
+        del.dataset.act = 'delete';
+        del.setAttribute('aria-haspopup', 'dialog');
+        del.setAttribute('aria-expanded', 'false');
+        del.innerHTML = ICON.trash;
+
+        ctl.append(ren, add, del);
+        wrap.appendChild(ctl);
       }
-      if (btn.dataset.shelfLabel !== a.label) {
-        btn.dataset.shelfLabel = a.label;
-        nameIt(btn, `Add book to ${a.label}`);
+      ctl.dataset.shelfId = a.shelfId || '';
+      ctl.dataset.shelfLabel = a.label;
+      ctl.dataset.bookCount = String(a.bookCount);
+      const delBtn = ctl.querySelector('.shelf-del-btn');
+      if (delBtn) delBtn.hidden = !a.shelfId;
+      const renBtn = ctl.querySelector('.shelf-rename-btn');
+      const addBtn = ctl.querySelector('.shelf-add-btn');
+      if (ctl.dataset.prevLabel !== a.label) {
+        ctl.dataset.prevLabel = a.label;
+        renBtn && nameIt(renBtn, `Rename ${a.label}`);
+        addBtn && nameIt(addBtn, `Add book to ${a.label}`);
+        delBtn && nameIt(delBtn, `Delete shelf ${a.label}`);
       }
-      const x = Math.round(clamp(a.x, 10, Math.max(10, window.innerWidth - 36)));
+      const x = Math.round(clamp(a.x, 10, Math.max(10, window.innerWidth - 96)));
       const y = Math.round(a.y);
-      btn.style.transform = `translate(${x}px, ${y}px) translateY(-50%)`;
+      ctl.style.transform = `translate(${x}px, ${y}px) translateY(-50%)`;
     }
-    for (const [id, el] of existing) if (!keep.has(id)) el.remove();
+    for (const [key, el] of existing) if (!keep.has(key)) el.remove();
+
+    const form = $('shelf-inline-edit');
+    if (form) {
+      if (activeEditAnchor) {
+        form.hidden = false;
+        const ex = Math.round(clamp(activeEditAnchor.plateLeftX, 10, Math.max(10, window.innerWidth - 210)));
+        const ey = Math.round(activeEditAnchor.y);
+        form.style.transform = `translate(${ex}px, ${ey}px) translateY(-50%)`;
+      } else {
+        form.hidden = true;
+      }
+    }
   }
 
   /** Close whatever popover is open. True if one was. */

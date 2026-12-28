@@ -105,6 +105,18 @@ export class PWAUI {
           if (entry && entry.meta) this.openMoveShelfPop(moveBtn, entry.meta);
           return;
         }
+        const delBtn = e.target.closest('[data-del-shelf]');
+        if (delBtn) {
+          e.stopPropagation();
+          this.openDeleteShelfPop(delBtn, delBtn.dataset.delShelf, delBtn.dataset.shelfLabel || 'Shelf', Number(delBtn.dataset.bookCount || 0));
+          return;
+        }
+        const renBtn = e.target.closest('.sv-name-btn');
+        if (renBtn) {
+          e.stopPropagation();
+          this.startGridListRename(renBtn);
+          return;
+        }
         const mkShelf = e.target.closest('.sv-new-shelf');
         if (mkShelf) {
           e.stopPropagation();
@@ -238,10 +250,17 @@ export class PWAUI {
     const isGrid = mode === 'grid';
 
     const sections = rows.map((row) => {
-      const label = row.label || 'Library';
+      const label = row.label || 'Main shelf';
       const shelfAttr = row.shelfId ? esc(row.shelfId) : '';
       const count = row.entries.length;
-      const head = `<div class="sv-head"><h2>${esc(label)}</h2><span class="n">${count}</span>${row.shelfId ? `<button type="button" class="ib sv-add" data-add-shelf="${shelfAttr}" data-shelf-label="${esc(label)}" aria-haspopup="menu" aria-expanded="false" aria-label="Add book to ${esc(label)}" title="Add book to ${esc(label)}">${ICON.plus}</button>` : ''}</div>`;
+      const head = `<div class="sv-head">
+        <button type="button" class="sv-name-btn" data-rename-shelf="${shelfAttr}" data-row-key="${esc(row.key)}" data-shelf-label="${esc(label)}" title="Rename shelf" aria-label="Rename ${esc(label)}"><h2>${esc(label)}</h2><span class="sv-edit-ic" aria-hidden="true">${ICON.mark}</span></button>
+        <span class="n">${count}</span>
+        <div class="sv-head-acts">
+          <button type="button" class="ib sv-add" data-add-shelf="${shelfAttr}" data-shelf-label="${esc(label)}" aria-haspopup="menu" aria-expanded="false" aria-label="Add book to ${esc(label)}" title="Add book to ${esc(label)}">${ICON.plus}</button>
+          ${row.shelfId ? `<button type="button" class="ib sv-del" data-del-shelf="${shelfAttr}" data-shelf-label="${esc(label)}" data-book-count="${count}" aria-haspopup="dialog" aria-expanded="false" aria-label="Delete shelf ${esc(label)}" title="Delete shelf ${esc(label)}">${ICON.trash}</button>` : ''}
+        </div>
+      </div>`;
       const sAttrs = `class="sv-shelf" data-shelf-id="${shelfAttr}" data-shelf-label="${esc(label)}"`;
       if (!count) {
         return `<section ${sAttrs}>${head}<p class="sv-empty">No books on this shelf yet. Drop files here or tap +.</p></section>`;
@@ -307,6 +326,47 @@ export class PWAUI {
         slot.classList.add('has-img');
       });
     }
+  }
+
+  startGridListRename(btn) {
+    if (!btn || !btn.isConnected) return;
+    const shelfId = btn.dataset.renameShelf || null;
+    const orig = btn.dataset.shelfLabel || '';
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.className = 'sv-rename-input';
+    input.maxLength = 40;
+    input.value = orig;
+    input.autocomplete = 'off';
+    input.setAttribute('aria-label', 'Rename shelf');
+    input.setAttribute('enterkeyhint', 'done');
+    btn.replaceWith(input);
+    input.focus();
+    input.select();
+
+    let done = false;
+    const commit = async (save) => {
+      if (done) return;
+      done = true;
+      const val = input.value.trim();
+      if (save && val && val !== orig) {
+        if (shelfId) this.app.renameShelf(shelfId, val);
+        else await this.app.nameMainShelf(val);
+        this.syncArrangePop && this.syncArrangePop();
+      }
+      this.syncShelfViews();
+    };
+    input.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        commit(true);
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        commit(false);
+      }
+    });
+    input.addEventListener('blur', () => commit(true));
   }
 
   async loadCoverThumb(id, mode) {

@@ -176,9 +176,18 @@ export function newShelfId() {
 export function layout(metas, { group = 'none', order = 'added', reverse = false, shelves = [], marks = new Map() } = {}) {
   const sort = (list) => sortBooks(list, order, reverse, marks);
   if (group === 'shelves') {
-    const rows = shelves.map((s) => shelfRow(s, metas.filter((m) => m.shelf === s.id), sort));
     const loose = metas.filter((m) => !m.shelf || !shelves.some((s) => s.id === m.shelf));
-    if (loose.length || !rows.length) rows.push({ key: 'shelf:none', shelfId: null, label: shelves.length ? 'Not on a shelf' : 'All books', metas: sort(loose) });
+    const rows = [];
+    if (loose.length || !shelves.length) {
+      rows.push({
+        key: 'shelf:none',
+        shelfId: null,
+        label: shelves.length ? 'Main shelf' : 'All books',
+        metas: sort(loose),
+        isMain: true,
+      });
+    }
+    for (const s of shelves) rows.push(shelfRow(s, metas.filter((m) => m.shelf === s.id), sort));
     return { mode: 'case', rows };
   }
   if (group === 'none') return { mode: 'row', rows: [{ key: 'all', label: '', metas: sort(metas), sections: null }] };

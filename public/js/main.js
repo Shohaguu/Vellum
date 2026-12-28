@@ -1,7 +1,7 @@
 // Folio — app bootstrap: renderer, scene, lights, camera framing, input routing, library state.
 
 import * as THREE from 'three';
-import { Shelf, SHELF_Z } from './shelf.js';
+import { Shelf, SHELF_Z, BASE_Y, ROW_SPACING } from './shelf.js';
 import { Reader } from './reader.js';
 import { Lighting } from './lighting.js';
 import { Palette, WALLS } from './palette.js';
@@ -25,7 +25,7 @@ import { chooseLook, coverPicture, hexToRgb, luminance } from './textures.js';
 import { PaperMaps } from './papermaps.js';
 import { resetBook } from './textbook.js';
 import { fromType, reliefOf, resolvePaper, loadLibraryPaper, saveLibraryPaper, loadLivingWear, saveLivingWear, loadStrongThrough, saveStrongThrough } from './paper.js';
-import { clamp, lerp } from './anim.js';
+import { clamp, lerp, smoothstep } from './anim.js';
 
 const DEG = Math.PI / 180;
 const FOV = 18;
@@ -208,6 +208,9 @@ class App {
     scene.add(this.lamps.group);
     this.titles = new Titles(this); // the titles, in a row behind the books
     scene.add(this.titles.group);
+    this.overviewTitlesGroup = new THREE.Group();
+    scene.add(this.overviewTitlesGroup);
+    this.overviewTitles = new Map();
 
     // shared textures / materials
     const redraw = () => this.invalidate();
@@ -247,9 +250,10 @@ class App {
     const yClose = ((centerPx - h / 2) / h) * 2 * tanH * dClose;
     const inCase = this.shelf && this.shelf.mode === 'case';
     const rowsN = inCase ? Math.max(2, this.shelf.rows.length) : 1;
-    const wallH = (rowsN - 1) * 24.5 + bookH + 7.5;
+    const wallH = (rowsN - 1) * ROW_SPACING + bookH + 7.5;
     const dOver = Math.max(dClose * 1.45, wallH / (0.78 * 2 * tanH), dW * 1.25);
-    const yOver = -9.35 + bookH / 2 - 1.2;
+    this.dOver = dOver;
+    const yOver = BASE_Y + bookH / 2 - 1.2;
     const zOv = this.group === 'shelves' ? clamp(this.overviewZoom || 0, 0, 1) : 0;
     const dist = lerp(dClose, dOver, zOv);
     const yOff = lerp(yClose, yOver, zOv);
@@ -519,11 +523,34 @@ class App {
     else this.ui.placeFlagTip(box);
   }
 
+  syncOverviewTitles() {
+    if (!this.overviewTitles || !this.overviewTitlesGroup || !this.shelf) return;
+    const rows = this.shelf.mode === 'case' ? this.shelf.rows : [];
+    const keep = new Set();
+    for (const row of rows) {
+      keep.add(row.key);
+      let t = this.overviewTitles.get(row.key);
+      if (!t) {
+        t = new Titles(this, { overviewRow: true });
+        this.overviewTitles.set(row.key, t);
+        this.overviewTitlesGroup.add(t.group);
+      }
+      t.set(row.entries.map((e) => e.meta));
+    }
+    for (const [k, t] of this.overviewTitles) {
+      if (keep.has(k)) continue;
+      this.overviewTitlesGroup.remove(t.group);
+      t.dispose();
+      this.overviewTitles.delete(k);
+    }
+  }
+
   /** Stand the books on the shelf as the current grouping and order say. */
   arrange(selectId = null, { animate = false } = {}) {
     const L = arrangeLayout(this.metas, { group: this.group, order: this.sort, reverse: this.reverse, shelves: this.shelves, marks: this.marks });
     this.shelf.setLayout(L, selectId, { animate });
     this.titles.set(this.shelf.entries.map((e) => e.meta));
+    this.syncOverviewTitles();
     this.ui.setSortLabel(this.arrangeLabel());
     this.ui.syncShelfViews && this.ui.syncShelfViews();
     this.ui.syncOverviewButton && this.ui.syncOverviewButton();
@@ -766,7 +793,7 @@ class App {
       this.group = 'shelves';
       setPref('group', this.group);
     }
-    this.relayout(null, true);
+    this.relayout();
     this.resize();
     const ri = this.shelf.rows.findIndex((r) => r.shelfId === s.id);
     if (ri >= 0 && !this.overview && this.shelf.goToRow) this.shelf.goToRow(ri);
@@ -776,13 +803,31 @@ class App {
   renameShelf(id, name) {
     const s = this.shelves.find((x) => x.id === id);
     const n = (name || '').trim().slice(0, 40);
-    if (!s || !n) return;
+    if (!s || !n) return null;
     s.name = n;
     saveShelves(this.shelves);
     const books = this.metas.filter((m) => m.shelf === id);
     for (const m of books) m.shelfName = n;
     store.putBooks(books).catch(() => {});
     this.relayout();
+    return s;
+  }
+
+  async nameMainShelf(name) {
+    const n = (name || '').trim().slice(0, 40);
+    if (!n) return null;
+    const known = new Set(this.shelves.map((x) => x.id));
+    const loose = this.metas.filter((m) => !m.shelf || !known.has(m.shelf));
+    const s = { id: newShelfId(), name: n };
+    this.shelves.unshift(s);
+    saveShelves(this.shelves);
+    for (const m of loose) {
+      m.shelf = s.id;
+      m.shelfName = s.name;
+    }
+    await store.putBooks(loose);
+    this.relayout();
+    return s;
   }
 
   moveShelf(id, dir) {
@@ -794,17 +839,27 @@ class App {
     this.relayout();
   }
 
-  async deleteShelf(id) {
-    const changed = this.metas.filter((m) => m.shelf === id);
-    for (const m of changed) {
-      m.shelf = null;
-      m.shelfName = null;
-      m.section = null;
+  async deleteShelf(id, deleteBooks = false) {
+    const booksOnShelf = this.metas.filter((m) => m.shelf === id);
+    if (this.movingBook && booksOnShelf.some((m) => m.id === this.movingBook)) {
+      this.setMovingBook(null);
     }
-    await store.putBooks(changed);
     this.shelves = this.shelves.filter((x) => x.id !== id);
     saveShelves(this.shelves);
-    this.relayout();
+    if (deleteBooks && booksOnShelf.length) {
+      for (const m of booksOnShelf) await store.deleteBook(m.id);
+      this.metas = this.metas.filter((m) => m.shelf !== id);
+      await this.loadLibrary();
+    } else {
+      for (const m of booksOnShelf) {
+        m.shelf = null;
+        m.shelfName = null;
+        m.section = null;
+      }
+      await store.putBooks(booksOnShelf);
+      this.relayout();
+    }
+    this.resize();
   }
 
   /** Put a book on one of your shelves (null: on none). One shelf per book. */
@@ -838,19 +893,19 @@ class App {
   }
 
   /** Re-stand the books after a change, keeping the face-out book (or `selectId`). */
-  relayout(selectId = null, toNewShelf = false) {
+  relayout(selectId = null) {
     if (this.reader.isOpen) {
       this.libraryDirty = true;
       return;
     }
     const cur = this.currentMeta();
     this.arrange(selectId || (cur && cur.id), { animate: true });
-    if (toNewShelf && this.group === 'shelves') this.shelf.goToRow(this.shelves.length - 1);
     this.invalidate();
   }
 
   onRowChange(row) {
     this.titles.set(row.entries.map((e) => e.meta));
+    this.syncOverviewTitles();
     this.ui.setShelfName && this.ui.setShelfName(this.shelf.mode === 'case' ? row.label : null);
   }
 
@@ -963,6 +1018,7 @@ class App {
     if (retexture) {
       this.shelf.refreshEntry(meta);
       this.titles.set(this.shelf.entries.map((e) => e.meta));
+      this.syncOverviewTitles();
     }
     this.invalidate();
   }
@@ -1426,6 +1482,7 @@ class App {
     });
 
     c.addEventListener('pointerdown', (e) => this.onPointerDown(e));
+    c.addEventListener('pointerleave', () => this.shelf && this.shelf.setHoverRow(-1));
     window.addEventListener('pointermove', (e) => this.onPointerMove(e));
     window.addEventListener('pointerup', (e) => this.onPointerUp(e));
     window.addEventListener('pointercancel', (e) => this.onPointerUp(e));
@@ -1571,7 +1628,19 @@ class App {
       if (beside && this.reader.gesture) this.reader.gesture.quiet = true;
       return;
     }
-    const sp = { id: e.pointerId, button: e.button, x0: e.clientX, y0: e.clientY, t0: performance.now(), moved: false, lx: e.clientX, ly: e.clientY, lt: performance.now(), vx: 0, vy: 0, type: e.pointerType, axis: null, lift: false };
+    const hitDown = this.shelf.pick(this.ndc(e.clientX, e.clientY));
+    let downRow =
+      hitDown && hitDown.entry
+        ? hitDown.entry.row
+        : hitDown && hitDown.plate
+          ? this.shelf.rows.indexOf(hitDown.plate.row)
+          : hitDown && hitDown.tab
+            ? this.shelf.rows.indexOf(hitDown.tab.row)
+            : this.shelf.mode === 'case'
+              ? this.shelf.rowAtClientY(e.clientY, this.shelf.rowSpacing * 0.58)
+              : this.shelf.r;
+    if (downRow < 0 && this.overviewZoom <= 0.3) downRow = this.shelf.r;
+    const sp = { id: e.pointerId, button: e.button, row: downRow, x0: e.clientX, y0: e.clientY, t0: performance.now(), moved: false, lx: e.clientX, ly: e.clientY, lt: performance.now(), vx: 0, vy: 0, type: e.pointerType, axis: null, lift: false };
     // Track two-finger touch pinch on mobile to smoothly zoom between close-up shelf and full wall overview
     if (e.pointerType === 'touch' && this.shelf.mode === 'case') {
       this.touchPts.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -1662,14 +1731,15 @@ class App {
         sp.moved = true;
         clearTimeout(this.liftTimer);
         this.clearPeek();
-        // up and down moves between the bookcase's shelves; sideways browses
+        // up and down moves between the bookcase's shelves; sideways browses ONLY the targeted shelf row
         sp.axis = this.shelf.mode === 'case' && Math.abs(dy) > Math.abs(dx) * 1.2 ? 'y' : 'x';
         if (sp.axis === 'y') this.shelf.rowDragStart();
-        else this.shelf.dragStart();
+        else if (sp.row >= 0) this.shelf.dragStart(sp.row);
+        else sp.axis = null;
       }
       if (sp.moved) {
         if (sp.axis === 'y') this.shelf.rowDragMove(dy);
-        else this.shelf.dragMove(dx);
+        else if (sp.axis === 'x') this.shelf.dragMove(dx);
       }
       return;
     }
@@ -1703,12 +1773,12 @@ class App {
     if (sp.moved) {
       const still = performance.now() - sp.lt > 80;
       if (sp.axis === 'y') this.shelf.rowDragEnd(still ? 0 : sp.vy);
-      else this.shelf.dragEnd(still ? 0 : sp.vx);
+      else if (sp.axis === 'x') this.shelf.dragEnd(still ? 0 : sp.vx);
       return;
     }
     if (e.type === 'pointercancel') return;
     // tap / click on the shelf: the face-out book opens; a spine is brought forward first; a section's label
-    // brings that section; a shelf's name plate opens the shelf's settings
+    // brings that section; a shelf's name plate opens inline rename
     // in overview mode: click a book to pick it up, then click any destination shelf (or book/plate on it) to move it there
     const fh = this.shelf.pickFlag(e.clientX, e.clientY);
     if (fh) return void this.flagTap(fh, 'shelf');
@@ -1732,7 +1802,7 @@ class App {
           const targetRow = this.shelf.rows[targetRi];
           this.setMovingBook(null);
           this.setBookShelf(movingMeta, targetRow.shelfId || null).then(() => {
-            this.ui.toast(`Moved to ${targetRow.label || 'Not on a shelf'}`, 1800);
+            this.ui.toast(`Moved to ${targetRow.label || 'Main shelf'}`, 1800);
           });
           return;
         }
@@ -1740,11 +1810,9 @@ class App {
         return;
       }
       if (!hit) return;
-      if (hit.tab) return void this.shelf.select(hit.tab.section.from);
+      if (hit.tab) return void this.shelf.select(hit.tab.section.from, { row: this.shelf.rows.indexOf(hit.tab.row) });
       if (hit.plate) {
-        const ri = this.shelf.rows.indexOf(hit.plate.row);
-        if (ri >= 0) this.shelf.goToRow(ri);
-        this.setOverviewZoom(0);
+        if (this.ui && this.ui.startInlineRename) this.ui.startInlineRename(hit.plate.row.key);
         return;
       }
       this.setMovingBook(hit.entry.meta.id);
@@ -1752,8 +1820,11 @@ class App {
       return;
     }
     if (!hit) return;
-    if (hit.tab) return void this.shelf.select(hit.tab.section.from);
-    if (hit.plate) return void this.ui.openShelfPanel(hit.plate.row);
+    if (hit.tab) return void this.shelf.select(hit.tab.section.from, { row: this.shelf.rows.indexOf(hit.tab.row) });
+    if (hit.plate) {
+      if (this.ui && this.ui.startInlineRename) this.ui.startInlineRename(hit.plate.row.key);
+      return;
+    }
     if (hit.entry.row !== this.shelf.r) {
       // a book on another shelf of the bookcase: go there
       this.shelf.selectById(hit.entry.meta.id);
@@ -1805,6 +1876,17 @@ class App {
 
   shelfHover(x, y) {
     const hit = this.shelf.pickFlag(x, y) || this.shelf.pick(this.ndc(x, y));
+    const hovRow =
+      hit && hit.entry
+        ? hit.entry.row
+        : hit && hit.plate
+          ? this.shelf.rows.indexOf(hit.plate.row)
+          : hit && hit.tab
+            ? this.shelf.rows.indexOf(hit.tab.row)
+            : this.shelf.mode === 'case'
+              ? this.shelf.rowAtClientY(y, this.shelf.rowSpacing * 0.58)
+              : this.shelf.r;
+    this.shelf.setHoverRow(hovRow);
     if (this.overviewZoom > 0.3 && this.movingBook && this.shelf.mode === 'case') {
       const srcRi = this.shelf.rows.findIndex((r) => r.entries.some((e) => e.meta.id === this.movingBook));
       const rowHit = hit && hit.entry ? hit.entry.row : hit && hit.plate ? this.shelf.rows.indexOf(hit.plate.row) : this.shelf.rowAtClientY(y, this.shelf.rowSpacing * 0.58);
@@ -1837,7 +1919,20 @@ class App {
       return;
     }
     const d = Math.abs(dx) > Math.abs(dy) ? dx : dy;
-    this.shelf.wheel(d);
+    const hit = this.shelf.pick(this.ndc(e.clientX, e.clientY));
+    let rowIdx =
+      hit && hit.entry
+        ? hit.entry.row
+        : hit && hit.plate
+          ? this.shelf.rows.indexOf(hit.plate.row)
+          : this.shelf.mode === 'case'
+            ? this.shelf.rowAtClientY(e.clientY, this.shelf.rowSpacing * 0.58)
+            : this.shelf.r;
+    if (rowIdx < 0 && this.overviewZoom <= 0.3) rowIdx = this.shelf.r;
+    if (rowIdx >= 0) {
+      this.shelf.setHoverRow(rowIdx);
+      this.shelf.wheel(d, rowIdx);
+    }
   }
 
   onKey(e) {
@@ -1996,9 +2091,46 @@ class App {
       this.resize();
       busy = true;
     }
-    this.titles.group.visible = !this.reader.isOpen && this.overviewZoom < 0.35;
-
+    const closeFade = !this.reader.isOpen ? 1 - smoothstep(0.05, 0.34, this.overviewZoom) : 0;
+    if (this.titles.alpha !== closeFade) {
+      this.titles.alpha = closeFade;
+      this.titles.p = -1;
+    }
+    this.titles.group.visible = closeFade > 0.005;
     if (this.titles.update(dt, this.shelf.p)) busy = true;
+
+    const overFade = !this.reader.isOpen && this.shelf.mode === 'case' ? smoothstep(0.08, 0.42, this.overviewZoom) : 0;
+    if (this.overviewTitlesGroup) {
+      this.overviewTitlesGroup.visible = overFade > 0.005;
+      if (overFade > 0.005) {
+        const sh = this.shelf;
+        const activeRi = sh.dragRow >= 0 ? sh.dragRow : sh.wheelRow >= 0 ? sh.wheelRow : sh.hoverRow >= 0 ? sh.hoverRow : sh.r;
+        const H = this.height;
+        const tanH = Math.tan((FOV * DEG) / 2);
+        const zDist = this.cameraBase.z - SHELF_Z;
+        const dOver = this.dOver || zDist;
+        const wppFinal = (2 * tanH * dOver) / H;
+        for (let ri = 0; ri < sh.rows.length; ri++) {
+          const row = sh.rows[ri];
+          const t = this.overviewTitles.get(row.key);
+          if (!t) continue;
+          if (!row.entries.length) {
+            t.group.visible = false;
+            continue;
+          }
+          const tall = row.entries.reduce((m, e) => Math.max(m, e.d.Hc), 0) || 23.3;
+          const rowWorldY = (sh.rowPos - ri) * sh.rowSpacing;
+          const bookTopWorldY = rowWorldY + BASE_Y + tall * 0.8;
+          const bookTopPx = H / 2 - ((bookTopWorldY - this.cameraBase.y) / (zDist * tanH)) * (H / 2);
+          const gapFinal = ri === 0 ? Math.max(36, H * 0.14) : Math.max(24, (sh.rowSpacing - tall * 0.8 - 1.35) / wppFinal);
+          const em = Math.round(clamp(gapFinal * 0.46, 14, 28));
+          const linePx = bookTopPx - Math.max(4, em * 0.34);
+          const isTop = ri === activeRi;
+          t.setRowLayout({ em, linePx, depthTest: false, renderOrder: isTop ? 80 : 30, alpha: overFade * (isTop ? 1 : 0.84) });
+          if (t.update(dt, row.p)) busy = true;
+        }
+      }
+    }
     if (this.peek) this.placePeek();
 
     // camera: zoom/pan while reading

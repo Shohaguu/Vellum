@@ -14,11 +14,11 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="Vellum">
-<link rel="manifest" href="manifest.webmanifest?v=20261229">
+<link rel="manifest" href="manifest.webmanifest?v=20261230">
 <link rel="icon" href="icons/icon-192.png" type="image/png">
 <link rel="apple-touch-icon" href="icons/icon-180.png">
 <link rel="preload" href="fonts/folio-serif.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="css/app.css?v=20261229">
+<link rel="stylesheet" href="css/app.css?v=20261230">
 <script type="importmap">{ "imports": { "three": "./vendor/three/three.module.min.js" } }</script>
 </head>
 <!-- .s: only on the shelf; .r: only while a book is open. Icons and names: ui.js -->
@@ -113,6 +113,14 @@
 
 <div class="pop menu" id="move-shelf-pop" role="menu" hidden tabindex="-1"></div>
 
+<div class="pop menu" id="delete-shelf-pop" role="dialog" aria-label="Delete shelf" hidden tabindex="-1">
+  <div class="pop-title" id="delete-shelf-title">Delete shelf?</div>
+  <p class="pop-sub" id="delete-shelf-sub"></p>
+  <button type="button" id="del-shelf-keep"><span data-i="shelf"></span>Delete shelf only (keep books)</button>
+  <button type="button" id="del-shelf-all" class="danger"><span data-i="trash"></span>Delete shelf &amp; its books</button>
+  <button type="button" id="del-shelf-cancel"><span data-i="close"></span>Cancel</button>
+</div>
+
 <div class="pop" id="arrange-pop" aria-label="Arrange the shelf" hidden tabindex="-1">
   <div class="seg" id="ap-view" role="group" aria-label="Shelf view">
     <button type="button" data-view="3d" aria-pressed="true">3D Shelf</button>
@@ -170,6 +178,6 @@
 <input type="file" id="cover-input" accept="image/*" hidden>
 <input type="file" id="backup-input" accept=".zip,application/zip" hidden>
 
-<script type="module" src="js/main.js?v=20261229"></script>
+<script type="module" src="js/main.js?v=20261230"></script>
 </body>
 </html>

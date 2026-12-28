@@ -2102,21 +2102,75 @@ body[data-view='list'][data-mode='shelf'] #stage {
   padding-bottom: 8px;
   border-bottom: 1px solid var(--fill2);
 }
-.sv-head h2 {
+.sv-head .sv-name-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  padding: 2px 6px 2px 0;
+  border-radius: 8px;
+  text-align: left;
+}
+.sv-head .sv-name-btn h2 {
   margin: 0;
   font: 400 22px/1.2 'Folio Display', var(--serif);
   letter-spacing: 0.01em;
   color: var(--fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sv-head .sv-edit-ic {
+  display: inline-flex;
+  opacity: 0.42;
+  transition: opacity 0.15s ease;
+}
+.sv-head .sv-edit-ic svg {
+  width: 15px;
+  height: 15px;
+}
+@media (hover: hover) {
+  .sv-head .sv-name-btn:hover .sv-edit-ic {
+    opacity: 0.92;
+  }
+}
+.sv-rename-input {
+  min-width: 160px;
+  max-width: min(320px, 60vw);
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1.5px solid color-mix(in srgb, var(--fg) 38%, transparent);
+  background: var(--panel);
+  color: var(--fg);
+  font: 400 18px/1.2 'Folio Display', var(--serif);
+  outline: none;
 }
 .sv-head .n {
   font-size: 13px;
   color: var(--text2);
 }
-.sv-head .sv-add {
+.sv-head-acts {
   margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.sv-head .sv-add,
+.sv-head .sv-del {
   width: 34px;
   min-width: 34px;
   height: 34px;
+}
+.sv-head .sv-del svg {
+  width: 18px;
+  height: 18px;
+}
+@media (hover: hover) {
+  .sv-head .sv-del:hover,
+  .ap-del:hover {
+    color: var(--flag);
+  }
 }
 .sv-empty {
   margin: 10px 0 0;
@@ -2348,12 +2402,18 @@ body[data-view='grid'] #shelf-row-actions,
 body[data-view='list'] #shelf-row-actions {
   display: none;
 }
-.shelf-add-btn {
+.shelf-row-ctl {
   position: fixed;
   left: 0;
   top: 0;
-  width: 26px;
-  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  pointer-events: auto;
+}
+.shelf-act-btn {
+  width: 24px;
+  height: 24px;
   border-radius: 50%;
   display: grid;
   place-items: center;
@@ -2364,21 +2424,55 @@ body[data-view='list'] #shelf-row-actions {
   -webkit-backdrop-filter: blur(8px);
   box-shadow: 0 0 0 0.5px color-mix(in srgb, var(--fg) 18%, transparent), 0 2px 8px rgba(0, 0, 0, 0.16);
   opacity: 0.72;
-  transition: opacity 0.18s ease, background 0.18s ease;
+  transition: opacity 0.18s ease, background 0.18s ease, color 0.18s ease;
 }
-.shelf-add-btn svg {
-  width: 15px;
-  height: 15px;
+.shelf-act-btn svg {
+  width: 13.5px;
+  height: 13.5px;
 }
 @media (hover: hover) {
-  .shelf-add-btn:hover {
+  .shelf-act-btn:hover {
     opacity: 1;
     background: var(--panel);
   }
+  .shelf-del-btn:hover {
+    color: var(--flag);
+  }
 }
-.shelf-add-btn[aria-expanded='true'] {
+.shelf-act-btn[aria-expanded='true'] {
   opacity: 1;
   background: var(--panel);
+}
+.shelf-inline-edit {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 9;
+  pointer-events: auto;
+}
+.shelf-inline-edit input {
+  width: min(210px, 54vw);
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 7px;
+  border: 1.5px solid color-mix(in srgb, var(--fg) 42%, transparent);
+  background: var(--panel);
+  color: var(--fg);
+  box-shadow: var(--lift);
+  font: 500 13px/1 var(--ui);
+  letter-spacing: 0.02em;
+  outline: none;
+}
+#delete-shelf-pop {
+  max-width: min(320px, calc(100vw - 24px));
+}
+#delete-shelf-pop .pop-sub {
+  margin: 0 12px 6px;
+  font: 400 12.5px/1.35 var(--ui);
+  color: var(--text2);
+}
+#delete-shelf-pop button.danger {
+  color: var(--flag);
 }
 
 /* Grid & List cross-shelf drag & quick-move */
