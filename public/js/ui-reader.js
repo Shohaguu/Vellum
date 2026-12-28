@@ -202,6 +202,12 @@ export class ScrollReader {
         return;
       }
       if (e.type === 'touchend' && e.touches.length === 0 && e.changedTouches.length === 1 && !this.pinch) {
+        const ui = this.app.ui;
+        if (e.target && e.target.closest && e.target.closest('#light-pop, .pop, #bar, #tray, #reader-exit, #sv-page-pill')) return;
+        if (ui && (ui.popped || (ui.popClosedAt && performance.now() - ui.popClosedAt < 340))) {
+          if (ui.popped && ui.popped.id === 'light-pop') ui.shut('light-pop');
+          return;
+        }
         const t = e.changedTouches[0];
         // Ignore taps inside selected text or interactive buttons
         const sel = window.getSelection && window.getSelection();
@@ -218,7 +224,7 @@ export class ScrollReader {
           this.lastTap = { t: now, x: t.clientX, y: t.clientY };
           clearTimeout(this._singleTapT);
           this._singleTapT = setTimeout(() => {
-            if (this.active && !this.pinch) {
+            if (this.active && !this.pinch && !(ui && ui.popped)) {
               const s = window.getSelection && window.getSelection();
               if (!s || !s.toString()) this.app.ui.toggleChrome();
             }
@@ -538,8 +544,8 @@ export class ScrollReader {
 
   computeBaseWidth() {
     const vw = (this.el && this.el.clientWidth) || window.innerWidth;
-    const padX = vw < 640 ? 10 : vw < 960 ? 22 : 36;
-    this.baseWidth = Math.min(900, Math.max(240, vw - padX * 2));
+    const padX = vw < 640 ? 4 : vw < 768 ? 6 : vw < 960 ? 20 : 36;
+    this.baseWidth = Math.min(920, Math.max(240, vw - padX * 2));
     return this.baseWidth;
   }
 
@@ -569,7 +575,8 @@ export class ScrollReader {
     this.currentPage = n;
     this.pendingScrollPage = n;
     this.suppressTrackUntil = performance.now() + (instant ? 180 : 450);
-    const top = Math.max(0, slot.el.offsetTop - (this.el.clientWidth < 640 ? 58 : 70));
+    const topPad = this.el.clientWidth < 768 ? (this.app.ui.chromeHidden ? 6 : 48) : 70;
+    const top = Math.max(0, slot.el.offsetTop - topPad);
     this.el.scrollTo({ top, behavior: instant ? 'auto' : 'smooth' });
     this.updatePill();
     this.syncReaderProgress(n);

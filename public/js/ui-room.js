@@ -118,7 +118,23 @@ export class RoomUI {
       this.app.setArrangement({ plank: b.dataset.board });
       this.syncRoom();
     });
-    $('light-pop').addEventListener('keydown', (e) => e.key !== 'Escape' && e.stopPropagation());
+    const lightPop = $('light-pop');
+    const lpClose = $('lp-close');
+    if (lpClose) {
+      lpClose.addEventListener('pointerdown', (e) => e.stopPropagation());
+      lpClose.addEventListener('touchstart', (e) => e.stopPropagation(), { passive: true });
+      lpClose.addEventListener('touchend', (e) => e.stopPropagation(), { passive: true });
+      lpClose.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        this.shut('light-pop');
+      });
+    }
+    lightPop.addEventListener('pointerdown', (e) => e.stopPropagation());
+    lightPop.addEventListener('touchstart', (e) => e.stopPropagation(), { passive: true });
+    lightPop.addEventListener('touchend', (e) => e.stopPropagation(), { passive: true });
+    lightPop.addEventListener('click', (e) => e.stopPropagation());
+    lightPop.addEventListener('keydown', (e) => e.key !== 'Escape' && e.stopPropagation());
   }
 
   get minutes() {

@@ -11,6 +11,7 @@ import { DEG, READ_PITCH, _P, _T, _e, _q, _v } from './reader-common.js';
 // shelf is hidden while you read (nothing else to draw: the frames come cheaper), and the bars float over the book
 // and fade while you read (ui.js: chrome).
 const FULL = { side: 12, top: 26, bottom: 14 };
+const FULL_MOBILE = { side: 4, top: 8, bottom: 6 };
 
 export class ReaderFit {
   /** The shelf behind the open book: hidden while reading in the full view, back for closing. */
@@ -38,10 +39,11 @@ export class ReaderFit {
     const key = `${W}x${H}|${base.x.toFixed(2)},${base.y.toFixed(2)},${base.z.toFixed(2)}|${this.flagsUp}`;
     if (this.fitCache && this.fitCache.key === key && this.fitCache.d === d) return this.fitCache.fit;
     const tanH = Math.tan((app.camera.fov * DEG) / 2);
-    const top = FULL.top;
-    const bottom = H - FULL.bottom;
+    const pad = W < 768 ? FULL_MOBILE : FULL;
+    const top = pad.top;
+    const bottom = H - pad.bottom;
     const availH = Math.max(100, bottom - top);
-    const availW = Math.max(100, W - 2 * FULL.side);
+    const availW = Math.max(100, W - 2 * pad.side);
     const openW = 2 * this.halfWidth + 0.3;
     const projH = d.Hc * Math.cos(READ_PITCH) + d.tp * 0.4 + 0.8;
     const need = Math.max(projH / ((2 * tanH * availH) / H), openW / ((2 * tanH * (W / H) * availW) / W));

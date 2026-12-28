@@ -1243,6 +1243,11 @@ export class Reader {
     if (this.isScrollMode) {
       if (e.metaKey || e.ctrlKey) return false;
       if (k === 'Escape') {
+        const ui = this.app.ui;
+        if (ui && (ui.popped || (ui.popClosedAt && performance.now() - ui.popClosedAt < 350))) {
+          if (ui.closePopovers) ui.closePopovers();
+          return true;
+        }
         this.close();
         return true;
       }

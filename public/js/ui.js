@@ -51,8 +51,20 @@ export class UI {
   bind() {
     const r = () => this.app.reader;
     const on = (id, fn) => $(id).addEventListener('click', fn);
-    on('rb-close', () => r().close());
-    if ($('rb-close-x')) on('rb-close-x', () => r().close());
+    this.popClosedAt = 0;
+    const closeBook = (e) => {
+      if (e) {
+        e.stopPropagation();
+        if (this.closeBookGuard(e)) {
+          e.preventDefault();
+          return;
+        }
+      }
+      r().close();
+    };
+    on('rb-close', closeBook);
+    if ($('rb-close-x')) on('rb-close-x', closeBook);
+    if ($('reader-exit')) on('reader-exit', closeBook);
     on('rb-prev', () => r().prev());
     on('rb-next', () => r().next());
     on('rb-bookmark', () => r().toggleBookmark());
@@ -199,6 +211,34 @@ export class UI {
         if (this.reading) this.pokeChrome(1800);
       });
     }
+
+    // Dismiss #light-pop cleanly on outside taps (including inside Vertical Scroll mode) without closing the book.
+    document.addEventListener(
+      'pointerdown',
+      (e) => {
+        if (!this.popped || this.popped.id !== 'light-pop') return;
+        const pop = $('light-pop');
+        const btn = $('light-btn');
+        if (pop && pop.contains(e.target)) return;
+        if (btn && btn.contains(e.target)) return;
+        const inScroll = e.target && e.target.closest && e.target.closest('#scroll-reader');
+        this.shut('light-pop');
+        if (inScroll) {
+          e.stopPropagation();
+        }
+      },
+      true,
+    );
+  }
+
+  /** Returns true when a close-book action should be blocked because #light-pop is open or was just dismissed. */
+  closeBookGuard(e) {
+    if (e && e.target && e.target.closest && e.target.closest('#light-pop')) return true;
+    if (this.popped && this.popped.id === 'light-pop') {
+      this.shut('light-pop');
+      return true;
+    }
+    return performance.now() - (this.popClosedAt || 0) < 340;
   }
 
   get reading() {
@@ -233,6 +273,7 @@ export class UI {
     if (anchor) anchor.setAttribute('aria-expanded', 'false');
     if (anchor && this.app.tabbing && (el.contains(document.activeElement) || document.activeElement === document.body)) anchor.focus();
     if (this.popped && this.popped.id === id) this.popped = null;
+    if (id === 'light-pop') this.popClosedAt = performance.now();
   }
 
   /** Stand it by its button: under one in the bar, over one in the tray. (Once its content is there.) */

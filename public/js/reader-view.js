@@ -9,6 +9,7 @@ import { FLAG } from './markers.js';
 import { DEG } from './reader-common.js';
 
 const ROOM = { side: 8, top: 10, bottom: 8 }; // px round a page alone
+const ROOM_MOBILE = { side: 2, top: 4, bottom: 2 };
 const WORTH = 1.3; // one page has to come out this much larger, or both stay
 const NEAR = 1.05; // zoomed in from here on (against the page or the book at rest)
 const SOFT = { usual: 0.14, slide: 0.17, ride: 0.045 }; // s: how closely the view follows (in your hand: at once)
@@ -71,8 +72,9 @@ export class View {
   /** The screen, the book or its flags have changed: is there room for one page only, and how large is it? */
   measureView() {
     const { app, d } = this;
-    const W = app.width - 2 * ROOM.side;
-    const H = app.height - ROOM.top - ROOM.bottom;
+    const room = app.width < 768 ? ROOM_MOBILE : ROOM;
+    const W = app.width - 2 * room.side;
+    const H = app.height - room.top - room.bottom;
     let z = 1;
     let up = 0;
     if (app.height > 1.05 * app.width)
@@ -81,7 +83,8 @@ export class View {
         up = this.flagsUp ? (FLAG.H - FLAG.STUCK + 0.15) * (d.Hc / 22.6) * p.cm : 0;
         z *= Math.min(W / p.w, (H - up) / p.h);
       }
-    this.alone = z > WORTH ? Math.min(z, 4) : 0;
+    const worth = app.width < 768 ? 1.12 : WORTH;
+    this.alone = z > worth ? Math.min(z, 4) : 0;
     this.flagRoom = up;
     if (!this.alone) this.both = false;
     this.side = this.sideOf(this.s, this.side);
@@ -99,9 +102,10 @@ export class View {
   setRest() {
     if (!this.solo) this.rest = { z: 1, x: 0, y: 0 };
     else {
+      const room = this.app.width < 768 ? ROOM_MOBILE : ROOM;
       const z = this.alone;
       const p = this.pageAt(this.side, z);
-      this.rest = { z, x: p.x, y: p.y + ((this.flagRoom + ROOM.top - ROOM.bottom) / 2) * this.worldPerPx(z) };
+      this.rest = { z, x: p.x, y: p.y + ((this.flagRoom + room.top - room.bottom) / 2) * this.worldPerPx(z) };
     }
     return this.rest;
   }
