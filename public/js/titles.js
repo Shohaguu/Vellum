@@ -134,13 +134,15 @@ export class Titles {
 
   /** How large they can be and where they stand: between the bar and the books, wherever those are on this screen. */
   layout() {
-    const { width: W, height: H, shelf } = this.app;
+    const { width: W, height: H, shelf, overviewZoom } = this.app;
     if (!shelf) return;
-    const top = shelf.headroom();
+    const closeTop = shelf.headroom(true);
+    const liveTop = shelf.headroom(false);
     const bar = 16 + (parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--t')) || 0);
-    const em = Math.round(clamp(Math.min(W * 0.095, (top - bar - 26) * 0.56), 30, 122));
+    const em = Math.round(clamp(Math.min(W * 0.095, (closeTop - bar - 26) * 0.56), 30, 122));
     this.shared.view.value.set(W / 2, H / 2);
-    this.shared.line.value = Math.round(top - 30 - em * 0.36 - Math.max(0, top - 190) * 0.1);
+    const rawLine = liveTop - 30 - em * 0.36 - Math.max(0, liveTop - 190) * 0.1;
+    this.shared.line.value = (overviewZoom || 0) > 0.001 ? rawLine : Math.round(rawLine);
     const z = SHELF_Z - 4;
     this.shared.room.value.set(this.app.cameraBase.x, this.app.cameraBase.y, z, this.app.worldPerPx(z));
     if (em !== this.em) {
@@ -155,9 +157,13 @@ export class Titles {
   setRowLayout({ em, linePx, depthTest = false, renderOrder = 40, alpha = 1 } = {}) {
     const { width: W, height: H } = this.app;
     this.shared.view.value.set(W / 2, H / 2);
-    this.shared.line.value = Math.round(linePx);
+    this.shared.line.value = linePx;
     const z = SHELF_Z - 4;
     this.shared.room.value.set(this.app.cameraBase.x, this.app.cameraBase.y, z, this.app.worldPerPx(z));
+    if (Math.abs((this._lastCamZ || 0) - this.app.cameraBase.z) > 1e-4) {
+      this._lastCamZ = this.app.cameraBase.z;
+      this.p = -1;
+    }
     const qEm = Math.round(clamp(em, 14, 132));
     if (qEm !== this.em) {
       this.em = qEm;

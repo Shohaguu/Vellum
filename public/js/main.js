@@ -237,6 +237,22 @@ class App {
     const ratio = Math.min(window.devicePixelRatio || 1, 2); // (another screen, or the browser's own zoom, changes it)
     if (this.renderer.getPixelRatio() !== ratio) this.renderer.setPixelRatio(ratio);
     this.renderer.setSize(w, h, false);
+    this.updateCamera();
+    this.magnifier && this.magnifier.setSize(w, h, this.renderer.getPixelRatio(), this.renderer.capabilities.maxTextureSize);
+    if (this.reader) this.reader.resize();
+    if (this.ui) {
+      this.ui.placePop();
+      this.ui.syncOverviewButton && this.ui.syncOverviewButton();
+      this.ui.syncShelfRowActions && this.ui.syncShelfRowActions();
+    }
+    this.invalidate();
+  }
+
+  /** Recompute close-up/overview camera framing and title layout without touching renderer/DOM sizes. */
+  updateCamera() {
+    const w = this.width;
+    const h = this.height;
+    if (!w || !h || !this.camera) return;
     this.camera.aspect = w / h;
     // framing: exact original close-up framing by default; smoothly zoom out to library wall when requested
     const tanH = Math.tan((FOV * DEG) / 2);
@@ -252,24 +268,20 @@ class App {
     const rowsN = inCase ? Math.max(2, this.shelf.rows.length) : 1;
     const wallH = (rowsN - 1) * ROW_SPACING + bookH + 7.5;
     const dOver = Math.max(dClose * 1.45, wallH / (0.78 * 2 * tanH), dW * 1.25);
+    this.dClose = dClose;
+    this.yClose = yClose;
     this.dOver = dOver;
     const yOver = BASE_Y + bookH / 2 - 1.2;
     const zOv = this.group === 'shelves' ? clamp(this.overviewZoom || 0, 0, 1) : 0;
     const dist = lerp(dClose, dOver, zOv);
     const yOff = lerp(yClose, yOver, zOv);
     this.cameraBase.set(0, yOff, SHELF_Z + dist);
-    this.camera.position.copy(this.cameraBase);
+    const px = this.reader && this.reader.isOpen ? this.reader.pan.x : 0;
+    const py = this.reader && this.reader.isOpen ? this.reader.pan.y : 0;
+    this.camera.position.set(this.cameraBase.x + px, this.cameraBase.y + py, this.cameraBase.z);
     this.camera.updateProjectionMatrix();
     if (this.stage) this.stage.stale = true;
-    this.magnifier && this.magnifier.setSize(w, h, this.renderer.getPixelRatio(), this.renderer.capabilities.maxTextureSize);
-    this.titles.layout();
-    if (this.reader) this.reader.resize();
-    if (this.ui) {
-      this.ui.placePop();
-      this.ui.syncOverviewButton && this.ui.syncOverviewButton();
-      this.ui.syncShelfRowActions && this.ui.syncShelfRowActions();
-    }
-    this.invalidate();
+    this.titles && this.titles.layout();
   }
 
   get overview() {
@@ -303,6 +315,11 @@ class App {
 
   worldPerPx(z) {
     const dist = this.cameraBase.z - z;
+    return (2 * Math.tan((FOV * DEG) / 2) * dist) / this.height;
+  }
+
+  worldPerPxClose(z = SHELF_Z) {
+    const dist = (this.dClose || this.cameraBase.z - SHELF_Z) + (SHELF_Z - z);
     return (2 * Math.tan((FOV * DEG) / 2) * dist) / this.height;
   }
 
@@ -1655,8 +1672,8 @@ class App {
       }
     }
     this.shelfPointer = sp;
-    // Right-click drag pans smoothly across stacked shelves on desktop
-    if (e.button === 2 && this.shelf.mode === 'case') {
+    // Right-click drag pans smoothly across stacked shelves on desktop (close-up view)
+    if (e.button === 2 && this.shelf.mode === 'case' && this.overviewZoom <= 0.3) {
       sp.axis = 'y';
       sp.moved = true;
       this.clearPeek();
@@ -1732,8 +1749,8 @@ class App {
         sp.moved = true;
         clearTimeout(this.liftTimer);
         this.clearPeek();
-        // up and down moves between the bookcase's shelves; sideways browses ONLY the targeted shelf row
-        sp.axis = this.shelf.mode === 'case' && Math.abs(dy) > Math.abs(dx) * 1.2 ? 'y' : 'x';
+        // up and down moves between the bookcase's shelves in close-up; in overview, drags scroll the targeted row cleanly
+        sp.axis = this.shelf.mode === 'case' && this.overviewZoom <= 0.3 && Math.abs(dy) > Math.abs(dx) * 1.2 ? 'y' : 'x';
         if (sp.axis === 'y') this.shelf.rowDragStart();
         else if (sp.row >= 0) this.shelf.dragStart(sp.row);
         else sp.axis = null;
@@ -1910,7 +1927,7 @@ class App {
     const dx = e.deltaMode === 1 ? e.deltaX * 30 : e.deltaX;
     // Ctrl/Cmd + Scroll smoothly zooms between close-up shelf view and full multi-row library wall overview
     if (this.shelf.mode === 'case' && (e.ctrlKey || e.metaKey)) {
-      const step = Math.sign(dy) * Math.min(0.45, Math.max(0.1, Math.abs(dy) * 0.0055));
+      const step = Math.sign(dy) * clamp(Math.abs(dy) * 0.005, 0.015, 0.45);
       this.setOverviewZoom(this.overviewTarget + step);
       return;
     }
@@ -2064,6 +2081,14 @@ class App {
     this.clock += dt;
 
     let busy = false;
+    // smooth wall overview camera zoom interpolation BEFORE shelf/title updates so camera, shelves, plates & titles stay in exact lockstep
+    if (!this.reader.isOpen && this.group === 'shelves' && Math.abs(this.overviewZoom - this.overviewTarget) > 0.001) {
+      const k = 1 - Math.exp(-dt * 9.5);
+      this.overviewZoom = lerp(this.overviewZoom, this.overviewTarget, k);
+      if (Math.abs(this.overviewZoom - this.overviewTarget) <= 0.002) this.overviewZoom = this.overviewTarget;
+      this.updateCamera();
+      busy = true;
+    }
     if (this.shelf.update(dt)) busy = true;
     if (this.reader.update(dt, this.clock)) busy = true;
     if (this.magnifier.enabled && this.magnifier.update(dt)) busy = true;
@@ -2084,14 +2109,6 @@ class App {
       }
     }
 
-    // smooth wall overview camera zoom interpolation (only on shelf view)
-    if (!this.reader.isOpen && this.group === 'shelves' && Math.abs(this.overviewZoom - this.overviewTarget) > 0.001) {
-      const k = 1 - Math.exp(-dt * 9.5);
-      this.overviewZoom = lerp(this.overviewZoom, this.overviewTarget, k);
-      if (Math.abs(this.overviewZoom - this.overviewTarget) <= 0.002) this.overviewZoom = this.overviewTarget;
-      this.resize();
-      busy = true;
-    }
     const closeFade = !this.reader.isOpen ? 1 - smoothstep(0.05, 0.34, this.overviewZoom) : 0;
     if (this.titles.alpha !== closeFade) {
       this.titles.alpha = closeFade;
@@ -2122,7 +2139,7 @@ class App {
           const tall = row.entries.reduce((m, e) => Math.max(m, e.d.Hc), 0) || 23.3;
           const rowWorldY = (sh.rowPos - ri) * sh.rowSpacing;
           const hasMoving = overFade > 0.3 && this.movingBook && row.entries.some((e) => e.meta.id === this.movingBook);
-          const hasLifted = !!(sh.lift && sh.lift.entry && sh.lift.entry.row === ri);
+          const hasLifted = !!(sh.lift && sh.lift.entry && sh.lift.entry.row === ri && sh.lift.targetRow === ri);
           const yLift = hasLifted ? 1.4 : hasMoving ? 1.05 : 0;
           const zFront = zDist - FACE_PULL - (hasMoving ? 3.2 : hasLifted ? 2.4 : 0);
           const bookTopWorldY = rowWorldY + BASE_Y + tall * 0.8 + yLift;

@@ -42,7 +42,7 @@ const BUILD_PER_FRAME = 2;
 const BLACK = new THREE.Color(0);
 
 function newRow(src = {}) {
-  return { key: 'all', label: '', shelfId: null, isMain: false, entries: [], sections: null, editableSections: false, p: 0, pTarget: 0, pv: { v: 0 }, selected: -1, gliding: false, wheelTimer: 0, deco: null, ...src };
+  return { key: 'all', label: '', shelfId: null, isMain: false, entries: [], sections: null, editableSections: false, p: 0, pTarget: 0, pWas: 0, pv: { v: 0 }, selected: -1, gliding: false, wheelTimer: 0, deco: null, ...src };
 }
 
 export class Shelf {
@@ -259,7 +259,7 @@ export class Shelf {
     const perFrame = overview ? 6 : BUILD_PER_FRAME;
     for (let ri = 0; ri < this.rows.length; ri++) {
       const row = this.rows[ri];
-      const near = overview ? BUILD_NEAR : Math.abs(ri - this.r) <= 1 ? (ri === this.r ? BUILD_NEAR : BUILD_NEAR / 2) : -1;
+      const near = overview ? BUILD_NEAR + 4 : Math.abs(ri - this.r) <= 1 ? (ri === this.r ? BUILD_NEAR : BUILD_NEAR / 2) : -1;
       row.entries.forEach((e, i) => {
         const dist = Math.abs(i - row.p) + (ri === this.r ? 0 : overview ? 2 : 4);
         if (keep.has(e) || dist <= near) {
@@ -321,13 +321,15 @@ export class Shelf {
   }
 
   /** How far down the screen the tallest (or raised) book on the shelf reaches up (px): the room there is above it. */
-  headroom() {
+  headroom(useClose = false) {
     const tall = this.entries.reduce((h, e) => Math.max(h, e.d.Hc), 0) || 23.3;
-    const { cameraBase, camera, height, movingBook, overviewZoom } = this.app;
-    const lifted = (overviewZoom || 0) > 0.3 && movingBook && this.entries.some((e) => e.meta.id === movingBook);
+    const { cameraBase, camera, height, movingBook, overviewZoom, dClose, yClose } = this.app;
+    const camY = useClose && yClose != null ? yClose : cameraBase.y;
+    const camZ = useClose && dClose != null ? SHELF_Z + dClose : cameraBase.z;
+    const lifted = !useClose && (overviewZoom || 0) > 0.3 && movingBook && this.entries.some((e) => e.meta.id === movingBook);
     const topY = BASE_Y + tall * S + (lifted ? 1.05 : 0.35);
-    const z = cameraBase.z - (SHELF_Z + FACE_PULL + (lifted ? 3.2 : 0));
-    return height / 2 - ((topY - cameraBase.y) / (z * Math.tan((camera.fov * Math.PI) / 360))) * (height / 2);
+    const z = camZ - (SHELF_Z + FACE_PULL + (lifted ? 3.2 : 0));
+    return height / 2 - ((topY - camY) / (z * Math.tan((camera.fov * Math.PI) / 360))) * (height / 2);
   }
 
   /** A book's pages lie on other leaves now (leaves.js); it looks the same shut, but its flags may have moved by one. */
@@ -590,6 +592,7 @@ export class Shelf {
     const ri = clamp(Math.round(rowIndex), 0, this.rows.length - 1);
     const r = this.rows[ri];
     if (!r || !r.entries.length) return;
+    if (ri !== this.r && (this.app.overviewZoom || 0) > 0.3) this.goToRow(ri);
     this.wheelRow = ri;
     r.gliding = false;
     if (ri === this.r) this.gliding = false;
@@ -605,6 +608,7 @@ export class Shelf {
   dragStart(rowIndex = this.r) {
     const ri = clamp(Math.round(rowIndex), 0, this.rows.length - 1);
     const r = this.rows[ri];
+    if (ri !== this.r && (this.app.overviewZoom || 0) > 0.3) this.goToRow(ri);
     this.dragging = true;
     this.dragRow = ri;
     this.dragP0 = r ? r.pTarget : 0;
@@ -616,7 +620,7 @@ export class Shelf {
     if (!this.dragging) return;
     const r = this.rows[this.dragRow];
     if (!r || !r.entries.length) return;
-    const worldPerPx = this.app.worldPerPx(SHELF_Z);
+    const worldPerPx = this.app.worldPerPxClose ? this.app.worldPerPxClose(SHELF_Z) : this.app.worldPerPx(SHELF_Z);
     const pitch = 3.06; // world units per spine
     r.pTarget = clamp(this.dragP0 - (dxPx * worldPerPx) / pitch, -0.45, r.entries.length - 1 + 0.45);
     this.app.invalidate();
@@ -629,7 +633,7 @@ export class Shelf {
     this.dragRow = -1;
     const r = this.rows[ri];
     if (!r || !r.entries.length) return;
-    const worldPerPx = this.app.worldPerPx(SHELF_Z);
+    const worldPerPx = this.app.worldPerPxClose ? this.app.worldPerPxClose(SHELF_Z) : this.app.worldPerPx(SHELF_Z);
     const fling = (-vxPx * worldPerPx) / 3.06; // books per second
     this.select(Math.round(r.pTarget + fling * 0.22), { row: ri });
   }
@@ -645,6 +649,7 @@ export class Shelf {
       return;
     }
     // the shelf we leave turns its face-out book back to its spine
+    if (this.row) this.row.gliding = false;
     this.r = ri;
     this.gliding = true;
     this.onRowChange && this.onRowChange(this.row);
@@ -919,8 +924,13 @@ export class Shelf {
           moving = true;
         }
       }
-    // (how far it has gone since the last frame: books along it, shelves up or down)
-    const gone = Math.abs(this.p - this.pWas) + 4 * Math.abs(this.rowPos - this.rowWas);
+    // (how far it has gone since the last frame: books along each row, shelves up or down)
+    let pDelta = 0;
+    for (const row of this.rows) {
+      pDelta += Math.abs(row.p - (row.pWas ?? row.p));
+      row.pWas = row.p;
+    }
+    const gone = pDelta + 4 * Math.abs(this.rowPos - this.rowWas);
     this.pWas = this.p;
     this.rowWas = this.rowPos;
     if (this.app.stage) this.app.stage.rushing = dt > 0 && gone > 4 * dt;
@@ -994,7 +1004,7 @@ export class Shelf {
     const planks = this.rows.filter((r) => r.deco && r.deco.plank && r.deco.plank.visible).map((r) => r.deco.plank);
     const board = (y1, thick) => all.unshift({ x: 0, z: (BACK_Z + FRONT_Z) / 2, yaw: 0, w: 300, t: (FRONT_Z - BACK_Z) / 2, y0: y1 - thick, y1, color: BLACK });
     for (const p of planks) board(p.position.y, p.userData.thickness);
-    const rowSpan = (app.overviewZoom || 0) > 0.05 ? 10 : 2.6;
+    const rowSpan = (app.overviewZoom || 0) > 0.05 ? Math.max(10, this.rows.length + 1) : 2.6;
     const rows = this.rows.map((r, i) => (this.rowPos - i) * this.rowSpacing + BASE_Y).filter((y, i) => Math.abs(i - this.rowPos) < rowSpan);
     const sweep = this.standing;
     const ledge = sweep || planks.length ? 0 : PLANK_T; // (a bookcase without planks: its boards come out of the wall)
@@ -1046,7 +1056,7 @@ export class Shelf {
 
     // yaws: face-out amount from distance to the continuous position (scoped strictly to the active/dragged row)
     const smoothT = row.gliding ? 0.36 : activeDrag ? 0.12 : 0.2;
-    const faceAllowed = (current || activeDrag || isWheelRow) && !this.lift;
+    const faceAllowed = (current || activeDrag || isWheelRow || row.gliding) && !this.lift;
     const movingId = overview > 0.3 ? app.movingBook : null;
     for (let i = 0; i < n; i++) {
       const e = row.entries[i];
