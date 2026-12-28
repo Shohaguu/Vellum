@@ -12,7 +12,14 @@ const css = (rgb, a = 1) => `rgba(${rgb.join(',')},${a})`;
 
 export class InkUI {
   initInk() {
-    this.tools = [...document.querySelectorAll('#tray [data-tool]')];
+    this.handBtn = $('rb-hand');
+    if (this.handBtn) {
+      this.handBtn.addEventListener('click', () => {
+        this.app.reader.setTool(null);
+        this.pokeChrome();
+      });
+    }
+    this.tools = [...document.querySelectorAll('#tray [data-tool]:not([data-tool="none"])')];
     for (const b of this.tools) {
       const { tool } = b.dataset;
       b.appendChild(document.createElement('canvas'));
@@ -99,6 +106,7 @@ export class InkUI {
   syncTools(tool) {
     if (tool) this.body.dataset.tool = tool;
     else delete this.body.dataset.tool;
+    if (this.handBtn) this.handBtn.setAttribute('aria-pressed', String(!tool));
     for (const b of this.tools) b.setAttribute('aria-pressed', String(b.dataset.tool === tool));
     this.syncMini();
   }

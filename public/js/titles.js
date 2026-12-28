@@ -138,9 +138,9 @@ export class Titles {
     if (!shelf) return;
     const top = shelf.headroom();
     const bar = 16 + (parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--t')) || 0);
-    const em = Math.round(clamp(Math.min(W * 0.1, (top - bar) * 0.6), 34, 132));
+    const em = Math.round(clamp(Math.min(W * 0.095, (top - bar - 26) * 0.56), 30, 122));
     this.shared.view.value.set(W / 2, H / 2);
-    this.shared.line.value = Math.round(top - 18 - em * 0.24 - Math.max(0, top - 190) * 0.12);
+    this.shared.line.value = Math.round(top - 30 - em * 0.36 - Math.max(0, top - 190) * 0.1);
     const z = SHELF_Z - 4;
     this.shared.room.value.set(this.app.cameraBase.x, this.app.cameraBase.y, z, this.app.worldPerPx(z));
     if (em !== this.em) {

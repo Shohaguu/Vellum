@@ -21,7 +21,7 @@ import { clamp, smoothDamp, smoothstep } from './anim.js';
 import * as store from './store.js';
 
 export const SHELF_Z = -36; // spine plane
-const FACE_PULL = 5; // face-out book comes forward this much
+export const FACE_PULL = 5; // face-out book comes forward this much
 const SPINE_GAP = 0.36;
 const FACE_GAP = 0.7;
 const SECTION_GAP = 2.6; // between sections of a row
@@ -320,12 +320,14 @@ export class Shelf {
     this.group.remove(e.slot);
   }
 
-  /** How far down the screen the tallest book on the shelf reaches up (px): the room there is above it. */
+  /** How far down the screen the tallest (or raised) book on the shelf reaches up (px): the room there is above it. */
   headroom() {
     const tall = this.entries.reduce((h, e) => Math.max(h, e.d.Hc), 0) || 23.3;
-    const { cameraBase, camera, height } = this.app;
-    const z = cameraBase.z - (SHELF_Z + FACE_PULL);
-    return height / 2 - ((BASE_Y + tall * S - cameraBase.y) / (z * Math.tan((camera.fov * Math.PI) / 360))) * (height / 2);
+    const { cameraBase, camera, height, movingBook, overviewZoom } = this.app;
+    const lifted = (overviewZoom || 0) > 0.3 && movingBook && this.entries.some((e) => e.meta.id === movingBook);
+    const topY = BASE_Y + tall * S + (lifted ? 1.05 : 0.35);
+    const z = cameraBase.z - (SHELF_Z + FACE_PULL + (lifted ? 3.2 : 0));
+    return height / 2 - ((topY - cameraBase.y) / (z * Math.tan((camera.fov * Math.PI) / 360))) * (height / 2);
   }
 
   /** A book's pages lie on other leaves now (leaves.js); it looks the same shut, but its flags may have moved by one. */
@@ -1101,8 +1103,8 @@ export class Shelf {
         pz += cross ? 5.2 : 2.4;
         moving = true;
       } else if (e.meta.id === movingId) {
-        y += 2.2;
-        pz += 3.5;
+        y += 1.05;
+        pz += 3.2;
       }
       e.slot.position.set(px, y, pz);
       e.slot.rotation.y = e.meta.rtl ? Math.PI - e.yaw : e.yaw; // (read from the right: its front is where others have their back)

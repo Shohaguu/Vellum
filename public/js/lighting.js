@@ -45,7 +45,7 @@ function defaults() {
     s[id].brightness = L.brightness[2];
     if (L.liveliness) s[id].liveliness = L.liveliness[2];
   }
-  return { choice: 'candle', room: null, day: 1, dark: false, vignette: 0.38, settings: s };
+  return { choice: 'candle', room: null, rooms: [], day: 1, dark: false, vignette: 0.38, settings: s };
 }
 
 export const DIM = [0.2, 1]; // how far the day can be turned down when no light is on
@@ -64,6 +64,7 @@ export class Lighting {
   constructor(app) {
     this.app = app;
     this.sources = {};
+    this.order = []; // activation order of currently burning lights (oldest first, max 2)
     this.pagesRead = 0; // spreads turned one by one, ×2, counted across books for the candle's report
     this.sittingStart = 0;
     this.at = 0; // 0 beside the shelf … 1 beside the open book
@@ -86,7 +87,9 @@ export class Lighting {
       const saved = JSON.parse(localStorage.getItem(LS_KEY) || 'null');
       if (saved) {
         if (LIGHTS[saved.choice]) d.choice = saved.choice;
-        if (LIGHTS[saved.room] && !LIGHTS[saved.room].timer) d.room = saved.room;
+        const rawRooms = Array.isArray(saved.rooms) ? saved.rooms : saved.room ? [saved.room] : [];
+        d.rooms = [...new Set(rawRooms.filter((id) => LIGHTS[id] && !LIGHTS[id].timer))].slice(-2);
+        d.room = d.rooms[d.rooms.length - 1] || null;
         if (saved.day >= DIM[0] && saved.day <= DIM[1]) d.day = saved.day;
         if (typeof saved.vignette === 'number' && Number.isFinite(saved.vignette)) d.vignette = clamp(saved.vignette, 0, 1);
         d.dark = !!saved.dark;
@@ -96,8 +99,10 @@ export class Lighting {
       /* defaults */
     }
     this.store = d;
+    this.order = [...d.rooms];
   }
   save() {
+    this.store.room = this.store.rooms[this.store.rooms.length - 1] || null;
     try {
       localStorage.setItem(LS_KEY, JSON.stringify(this.store));
     } catch {
@@ -105,20 +110,25 @@ export class Lighting {
     }
   }
 
-  /** At start-up: the room light that was on last time comes back on. */
+  /** At start-up: the room lights that were on last time come back on. */
   restore() {
     this.dayMoved = this.store.day < 1;
-    if (!this.store.room) return;
-    this.stand(this.source(this.store.room));
-    this.source(this.store.room).start(Infinity);
+    for (const id of this.store.rooms) {
+      this.stand(this.source(id));
+      this.source(id).start(Infinity);
+    }
   }
 
   get choice() {
     return this.store.choice;
   }
-  /** The room light that is on (id), or null. */
+  /** Active non-candle room light IDs (up to 2). */
+  get rooms() {
+    return this.store.rooms;
+  }
+  /** Most recently activated room light (id), or null. */
   get room() {
-    return this.store.room;
+    return this.store.rooms[this.store.rooms.length - 1] || null;
   }
   settings(id = this.choice) {
     return this.store.settings[id];
@@ -174,7 +184,7 @@ export class Lighting {
   stand(s, side = this.setSide(s.id), swap = false) {
     s.stood = side;
     if (s.far || !s.foot) return;
-    const other = this.active.find((o) => o !== s && !o.far && o.foot && (o.id === 'candle') !== (s.id === 'candle') && o.isBurning && o.stood === side);
+    const other = this.active.find((o) => o !== s && !o.far && o.foot && o.isBurning && o.stood === side);
     if (!other) return;
     if (swap) other.stood = -side;
     else s.stood = -side;
@@ -202,27 +212,45 @@ export class Lighting {
   get active() {
     return Object.values(this.sources).filter((s) => s.active);
   }
+  /** Active light IDs currently turned ON in activation order (oldest first, max 2). */
+  activeIds() {
+    const onSet = new Set(this.store.rooms);
+    if (this.candleLit) onSet.add('candle');
+    const ordered = this.order.filter((id) => onSet.has(id));
+    for (const id of onSet) if (!ordered.includes(id)) ordered.push(id);
+    this.order = ordered;
+    return ordered;
+  }
   isOn(id) {
-    return LIGHTS[id].timer ? !!this.candleLit : this.store.room === id;
+    return LIGHTS[id].timer ? !!this.candleLit : this.store.rooms.includes(id);
   }
 
-  /** Switch a room light on (putting out any other room light) or off. Remembered across sessions. */
+  /** Switch a room light on (layering up to 2 simultaneous lights; replacing the oldest on a 3rd) or off. */
   toggle(id, on = !this.isOn(id)) {
     if (LIGHTS[id].timer) return;
     this.late = false;
-    const cur = this.store.room;
+    const rooms = this.store.rooms;
     if (on) {
-      if (cur === id) return;
-      if (cur) {
-        this.source(cur).stop('switch');
-        this.source(cur).replaced = true;
+      if (rooms.includes(id)) return;
+      const curIds = this.activeIds();
+      if (curIds.length >= 2) {
+        const oldest = curIds[0];
+        this.order = curIds.slice(1);
+        if (oldest === 'candle') this.snuffCandle();
+        else {
+          this.store.rooms = rooms.filter((x) => x !== oldest);
+          this.source(oldest).stop('switch');
+          this.source(oldest).replaced = true;
+        }
       }
+      this.store.rooms = [...this.store.rooms, id].slice(-2);
+      this.order = [...this.order.filter((x) => x !== id), id];
       this.stand(this.source(id));
       this.source(id).start(Infinity);
-      this.store.room = id;
-    } else if (cur === id) {
+    } else if (rooms.includes(id)) {
       this.source(id).stop('switch');
-      this.store.room = null;
+      this.store.rooms = rooms.filter((x) => x !== id);
+      this.order = this.order.filter((x) => x !== id);
     }
     this.save();
     this.app.invalidate();
@@ -231,7 +259,19 @@ export class Lighting {
   lightCandle(minutes) {
     this.sittingStart = this.pagesRead;
     this.late = false;
-    if (!this.candleLit) this.stand(this.candle);
+    if (!this.candleLit) {
+      const curIds = this.activeIds().filter((x) => x !== 'candle');
+      if (curIds.length >= 2) {
+        const oldest = curIds[0];
+        this.store.rooms = this.store.rooms.filter((x) => x !== oldest);
+        this.order = this.order.filter((x) => x !== oldest);
+        this.source(oldest).stop('switch');
+        this.source(oldest).replaced = true;
+        this.save();
+      }
+      this.order = [...this.order.filter((x) => x !== 'candle'), 'candle'];
+      this.stand(this.candle);
+    }
     this.candle.start(minutes * 60);
     this.app.invalidate();
   }
@@ -239,6 +279,7 @@ export class Lighting {
     if (this.candleLit) this.candleLit.addTime(minutes * 60);
   }
   snuffCandle() {
+    this.order = this.order.filter((x) => x !== 'candle');
     if (this.sources.candle) this.sources.candle.stop('snuffed');
   }
   /** A page turned: the air it moves reaches the flames. */
@@ -386,6 +427,9 @@ export class Lighting {
     let r = 1;
     let g = 1;
     let b = 1;
+    let nonDayCount = 0;
+    for (const s of lit) if (!s.day) nonDayCount++;
+    const glowScale = nonDayCount > 1 ? 0.78 : 1;
     for (const s of lit) {
       if (s.day) {
         day *= lerp(1, s.night, s.dim);
@@ -394,12 +438,11 @@ export class Lighting {
         b = lerp(b, s.tint[2], s.dim);
       } else {
         day *= lerp(1, 0.012, s.dim * (1 - 0.92 * sun));
-        const k = s.night * Math.sqrt(clamp(s.level, 0, 1.2)) * Math.pow(s.s.brightness, 0.7);
+        const k = s.night * glowScale * Math.sqrt(clamp(s.level, 0, 1.2)) * Math.pow(s.s.brightness, 0.7);
         e.r += k * s.tint[0];
         e.g += k * s.tint[1];
         e.b += k * s.tint[2];
       }
-      if (s.flash) day *= 1 + 0.7 * s.flash;
     }
     const [er, eg, eb] = EMBER.map((x) => lerp(1, x, late));
     e.r += day * r * er;
@@ -415,12 +458,13 @@ export class Lighting {
     e.g = 0.5 * (e.g + win * eg);
     e.b = 0.5 * (e.b + win * eb);
 
-    // the two that shine: the candle is 0, the room light 1 (one going out while another comes on takes the free place)
+    // two light slots: beam/shade-capable source takes slot 1, and any second active source takes slot 0
     const slots = [null, null];
-    for (const s of lit) if (s.id === 'candle') slots[0] = s;
-    for (const s of lit.filter((x) => x.id !== 'candle').sort((x, y) => y.dim - x.dim)) {
-      if (!slots[1]) slots[1] = s;
-      else if (!slots[0] && !s.cone && !s.beam) slots[0] = s;
+    const ordered = [...lit].sort((x, y) => ((y.beam ? 2 : y.cone ? 1 : 0) - (x.beam ? 2 : x.cone ? 1 : 0)) || y.dim - x.dim);
+    for (const s of ordered) {
+      if (!slots[1] && (s.beam || s.cone || s.id !== 'candle')) slots[1] = s;
+      else if (!slots[0]) slots[0] = s;
+      else if (!slots[1]) slots[1] = s;
     }
     this.slots = slots;
     const e1 = smoothstep(0, 1, this.at);

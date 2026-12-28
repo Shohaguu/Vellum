@@ -1025,7 +1025,8 @@ export class Reader {
 
   // =============================================================== tools & bar
   setTool(tool) {
-    this.tool = this.tool === tool ? null : tool;
+    const next = !tool || tool === 'none' || this.tool === tool ? null : tool;
+    this.tool = next;
     if (!this.tool) this.app.ui.toggleInkPop(false);
     this.hover.target = 0;
     this.dropPicked();

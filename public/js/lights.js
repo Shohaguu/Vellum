@@ -308,13 +308,8 @@ export class Fireside extends Light {
     else if (state === 'on') body = 1;
     else if (state === 'out') body = 0.3 * (1 - smoothstep(0, this.outTime, k));
     this.level += (body - this.level) * (1 - Math.exp(-dt * 4));
-    this.nextFlare -= dt * Math.max(0.2, lively);
-    if (this.nextFlare <= 0 && state === 'on') {
-      this.flare = 0.3 + Math.random() * 0.22;
-      this.nextFlare = 14 + Math.random() * 28;
-    }
-    this.flare *= Math.exp(-dt / 1.6);
-    const flick = 1 + lively * (0.12 * wander(t * 0.33) + 0.085 * wander(t * 1.05 + 11) + 0.045 * wander(t * 2.6 + 23) + 0.02 * wander(t * 5.4 + 37) + this.flare);
+    const swell = 0.04 * wander(t * 0.15 + 3);
+    const flick = 1 + lively * (0.09 * wander(t * 0.33) + 0.06 * wander(t * 1.05 + 11) + 0.03 * wander(t * 2.4 + 23) + swell);
     // the lower it burns, the redder
     kelvinColor(lerp(1500, this.s.warmth ?? 1950, clamp(this.level, 0, 1)), this.color);
     this.power = 1.5 * this.level * flick * (this.s.brightness ?? 1);
@@ -355,35 +350,20 @@ export class SunWindow extends Light {
   }
 }
 
-/** Soft grey daylight through a wet window, now and then lightning. */
+/** Soft grey daylight through a wet window with calm drifting rain clouds. */
 export class RainWindow extends Light {
   constructor(app) {
     super(app, 'rain');
     Object.assign(this, { startTime: 2.5, outTime: 3, far: 600, size: 0.3, day: true, beam: 'rain', night: 0.64, tint: [0.93, 0.985, 1.08] });
     this.from = { side: 0.72, up: 0.32, out: 0.62 };
-    this.nextBolt = 40 + Math.random() * 50;
-    this.bolt = -1;
     this.flash = 0;
   }
   step(dt) {
-    const { lively } = this;
+    const { time: t, lively } = this;
     this.level += ((this.isBurning ? 1 : 0) - this.level) * (1 - Math.exp(-dt * 2.4));
-    if (this.state === 'on' && lively > 0.25 && !this.reduced) {
-      this.nextBolt -= dt * lively;
-      if (this.nextBolt <= 0) {
-        this.bolt = 0;
-        this.nextBolt = 50 + Math.random() * 90;
-      }
-    }
-    this.flash = 0;
-    if (this.bolt >= 0) {
-      const b = (this.bolt += dt);
-      // a double flicker, then it's gone
-      this.flash = b < 0.07 ? 1 : b < 0.16 ? 0.15 : b < 0.24 ? 0.7 : Math.max(0, 0.7 - (b - 0.24) * 3);
-      if (b > 0.6) this.bolt = -1;
-    }
-    this.power = 0.78 * this.level * this.s.brightness * (1 + 1.6 * this.flash);
-    this.fps = this.settling || this.bolt >= 0 ? 30 : lively > 0.02 ? this.app.lightRate : 0;
+    const drift = 1 + lively * (0.04 * wander(t * 0.16 + 7) + 0.02 * wander(t * 0.38 + 31));
+    this.power = 0.78 * this.level * drift * (this.s.brightness ?? 1);
+    this.fps = this.settling ? 30 : lively > 0.02 ? this.app.lightRate : 0;
   }
 }
 

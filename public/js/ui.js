@@ -50,6 +50,7 @@ export class UI {
     const r = () => this.app.reader;
     const on = (id, fn) => $(id).addEventListener('click', fn);
     on('rb-close', () => r().close());
+    if ($('rb-close-x')) on('rb-close-x', () => r().close());
     on('rb-prev', () => r().prev());
     on('rb-next', () => r().next());
     on('rb-bookmark', () => r().toggleBookmark());

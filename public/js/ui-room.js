@@ -43,17 +43,22 @@ export class RoomUI {
     const original = LIGHT_TILES.map((id, k) => `<button type="button" class="pic" data-light="${id}" aria-pressed="false" aria-label="${LIGHTS[id].label}" title="${LIGHTS[id].label}" style="${tile('lights', k, LIGHT_TILES.length)}"></button>`);
     const extra = EXTRA_LIGHTS.map((id) => `<button type="button" class="pic light-extra" data-light="${id}" aria-pressed="false" aria-label="${LIGHTS[id].label}" title="${LIGHTS[id].label}" style="background:${EXTRA_LIGHT_ART[id].bg}">${EXTRA_LIGHT_ART[id].svg}<span>${LIGHTS[id].label}</span></button>`);
     $('lp-lights').innerHTML = [...original, ...extra].join('');
-    // a tap lights it, one more puts it out; a tap on one that burns while another's settings show brings up its own
+    // a tap lights up to 2 lights together (replacing the oldest on a 3rd); tapping an active light puts it out
     $('lp-lights').addEventListener('click', (e) => {
       const b = e.target.closest('[data-light]');
       if (!b) return;
       const id = b.dataset.light;
-      const out = L().isOn(id) && L().choice === id;
-      L().setChoice(id);
-      if (LIGHTS[id].timer) {
-        if (out) L().snuffCandle();
-        else if (!L().candleLit) L().lightCandle(this.minutes);
-      } else L().toggle(id, !out);
+      const wasOn = L().isOn(id);
+      if (wasOn) {
+        if (LIGHTS[id].timer) L().snuffCandle();
+        else L().toggle(id, false);
+        const rem = L().activeIds();
+        if (rem.length) L().setChoice(rem[rem.length - 1]);
+      } else {
+        L().setChoice(id);
+        if (LIGHTS[id].timer) L().lightCandle(this.minutes);
+        else L().toggle(id, true);
+      }
       this.syncLight(L());
     });
     const more = $('lp-more');
@@ -136,7 +141,8 @@ export class RoomUI {
   toggleLightPop(force) {
     if (!this.pop('light-pop', force)) return;
     const L = this.app.lighting;
-    if (!L.isOn(L.choice) && (L.room || L.candleLit)) L.setChoice(L.room || 'candle');
+    const ids = L.activeIds();
+    if (!L.isOn(L.choice) && ids.length) L.setChoice(ids[ids.length - 1]);
     this.syncRoom();
     this.lightRows(true);
     this.syncLight(L);
@@ -146,8 +152,10 @@ export class RoomUI {
   lightRows(anew = false) {
     const L = this.app.lighting;
     const id = L.isOn(L.choice) ? L.choice : null;
-    if (!anew && this.rowsFor === id) return;
-    this.rowsFor = id;
+    const activeIds = L.activeIds();
+    const sig = `${id || ''}:${activeIds.join(',')}`;
+    if (!anew && this.rowsFor === sig) return;
+    this.rowsFor = sig;
     const box = $('lp-more');
     // (no light on: the day's own; one that is has its brightness among its settings)
     $('lp-day').innerHTML = id ? '' : slider({ k: 'day', min: DIM[0], max: DIM[1], step: 0.02, value: L.daylight, name: 'Daylight', from: 'dim', to: 'bright' });
@@ -161,7 +169,9 @@ export class RoomUI {
     const range = (k, [min, max], step, more) => slider({ k, min, max, step, value: s[k], ...more });
     const side = L.sideOf(id);
     const seg = (b) => `<button type="button" role="radio" ${b}</button>`;
+    const switchHint = activeIds.length > 1 ? `<div class="lp-active-head"><strong>${D.label}</strong><span>${activeIds.map((x) => LIGHTS[x].label).join(' + ')} (max 2)</span></div>` : '';
     box.innerHTML = [
+      switchHint,
       withMicro(range('brightness', D.brightness, 0.05, { name: BRIGHT[id], from: 'dim', to: 'bright' }), BRIGHT[id]),
       D.warmth ? withMicro(range('warmth', D.warmth, 25, { name: 'Warmth', from: '<svg></svg>', to: '<svg></svg>', style: `--tr:linear-gradient(90deg,${glow(D.warmth[0])},color-mix(in srgb,${glow(D.warmth[1])},#fff 45%))` }), 'Warmth') : '',
       D.time
@@ -200,11 +210,13 @@ export class RoomUI {
   syncLight(L) {
     if (!L) return;
     const c = L.candleLit;
+    const activeIds = L.activeIds();
     const b = $('light-btn');
-    b.dataset.on = String(!!(L.room || c));
+    b.dataset.on = String(activeIds.length > 0);
     const m = c ? Math.ceil(c.remaining / 60) : 0;
     $('light-time').textContent = c ? `${m}′` : '';
-    nameIt(b, ['Light and room', L.room && LIGHTS[L.room].label, c && `candle, ${m} minutes left`].filter(Boolean).join(': '));
+    const labels = activeIds.map((id) => (id === 'candle' && c ? `candle, ${m} minutes left` : LIGHTS[id].label));
+    nameIt(b, labels.length ? `Light and room: ${labels.join(' + ')}` : 'Light and room');
     this.syncVignette(L);
     if ($('light-pop').hidden) return;
     for (const t of $('lp-lights').children) t.setAttribute('aria-pressed', String(L.isOn(t.dataset.light)));
@@ -218,13 +230,21 @@ export class RoomUI {
     this.syncTime();
   }
 
-  /** Smooth atmospheric focus-pool vignette synced to active light, vignette slider, and Dusk mode. */
+  /** Smooth atmospheric focus-pool vignette synced to active light(s), vignette slider, and Dusk mode. */
   syncVignette(L = this.app.lighting) {
     const el = $('room-vignette');
     if (!el || !L) return;
-    const id = L.room || (L.candleLit ? 'candle' : null);
+    const ids = L.activeIds();
+    const id = ids[ids.length - 1] || null;
     const v = L.vignette ?? 0.38;
-    const rgb = (id && VIG_COLOR[id]) || (L.dark ? '12, 13, 18' : '24, 21, 16');
+    let rgb = L.dark ? '12, 13, 18' : '24, 21, 16';
+    if (ids.length === 1) {
+      rgb = VIG_COLOR[id] || rgb;
+    } else if (ids.length >= 2) {
+      const a = (VIG_COLOR[ids[0]] || '24, 21, 16').split(',').map(Number);
+      const c2 = (VIG_COLOR[ids[1]] || '24, 21, 16').split(',').map(Number);
+      rgb = a.map((x, idx) => Math.round((x + c2[idx]) * 0.5)).join(', ');
+    }
     const boost = id === 'amber' ? 1.18 : id === 'moon' ? 1.12 : id === 'overcast' ? 0.55 : id ? 0.95 : 0.65;
     const darkBoost = this.reading && L.dark ? 1.12 : 1;
     const alpha = Math.min(0.76, v * boost * darkBoost * 0.62);

@@ -1,7 +1,7 @@
 // Folio — app bootstrap: renderer, scene, lights, camera framing, input routing, library state.
 
 import * as THREE from 'three';
-import { Shelf, SHELF_Z, BASE_Y, ROW_SPACING } from './shelf.js';
+import { Shelf, SHELF_Z, FACE_PULL, BASE_Y, ROW_SPACING } from './shelf.js';
 import { Reader } from './reader.js';
 import { Lighting } from './lighting.js';
 import { Palette, WALLS } from './palette.js';
@@ -281,6 +281,7 @@ class App {
     if (this.movingBook === next) return;
     this.movingBook = next;
     if (!next && this.shelf) this.shelf.setDropRow(-1);
+    this.titles && this.titles.layout();
     this.ui && this.ui.syncMoveBar && this.ui.syncMoveBar();
     this.invalidate();
   }
@@ -2120,11 +2121,15 @@ class App {
           }
           const tall = row.entries.reduce((m, e) => Math.max(m, e.d.Hc), 0) || 23.3;
           const rowWorldY = (sh.rowPos - ri) * sh.rowSpacing;
-          const bookTopWorldY = rowWorldY + BASE_Y + tall * 0.8;
-          const bookTopPx = H / 2 - ((bookTopWorldY - this.cameraBase.y) / (zDist * tanH)) * (H / 2);
-          const gapFinal = ri === 0 ? Math.max(36, H * 0.14) : Math.max(24, (sh.rowSpacing - tall * 0.8 - 1.35) / wppFinal);
-          const em = Math.round(clamp(gapFinal * 0.46, 14, 28));
-          const linePx = bookTopPx - Math.max(4, em * 0.34);
+          const hasMoving = overFade > 0.3 && this.movingBook && row.entries.some((e) => e.meta.id === this.movingBook);
+          const hasLifted = !!(sh.lift && sh.lift.entry && sh.lift.entry.row === ri);
+          const yLift = hasLifted ? 1.4 : hasMoving ? 1.05 : 0;
+          const zFront = zDist - FACE_PULL - (hasMoving ? 3.2 : hasLifted ? 2.4 : 0);
+          const bookTopWorldY = rowWorldY + BASE_Y + tall * 0.8 + yLift;
+          const bookTopPx = H / 2 - ((bookTopWorldY - this.cameraBase.y) / (Math.max(8, zFront) * tanH)) * (H / 2);
+          const gapFinal = ri === 0 ? Math.max(38, H * 0.14) : Math.max(24, (sh.rowSpacing - tall * 0.8 - 1.35) / wppFinal);
+          const em = Math.round(clamp(gapFinal * 0.42, 13, 25));
+          const linePx = bookTopPx - Math.max(10, em * 0.48);
           const isTop = ri === activeRi;
           t.setRowLayout({ em, linePx, depthTest: false, renderOrder: isTop ? 80 : 30, alpha: overFade * (isTop ? 1 : 0.84) });
           if (t.update(dt, row.p)) busy = true;
