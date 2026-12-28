@@ -1,36 +1,80 @@
 {
-  "name": "react-example",
+  "name": "vellum",
   "private": true,
-  "version": "0.0.0",
+  "version": "1.1.0",
   "type": "module",
+  "main": "electron/main.cjs",
   "scripts": {
     "dev": "node server.js",
     "start": "node server.js",
     "build": "node --check server.js && node -e \"import fs from 'node:fs'; if (!fs.existsSync('public/index.html')) process.exit(1); console.log('Folio static site verified in public/');\"",
     "preview": "node server.js",
     "clean": "rm -rf dist",
-    "lint": "node --check server.js && tsc --noEmit"
+    "lint": "node --check server.js && node --check electron/main.cjs && node --check electron/preload.cjs && tsc --noEmit",
+    "electron:dev": "electron .",
+    "electron:build:win": "electron-builder --win --publish never",
+    "cap:sync": "npx cap sync android"
+  },
+  "build": {
+    "appId": "com.shohag.vellum",
+    "productName": "Vellum",
+    "directories": {
+      "output": "release/win"
+    },
+    "files": [
+      "electron/**",
+      "public/**",
+      "package.json"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "public/icons/icon-512.png"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "shortcutName": "Vellum"
+    }
   },
   "dependencies": {
+    "@capacitor/android": "^7.6.11",
+    "@capacitor/core": "^7.6.11",
     "@google/genai": "^2.4.0",
     "@tailwindcss/vite": "^4.3.3",
     "@vitejs/plugin-react": "^6.1.1",
+    "dotenv": "^17.2.3",
+    "express": "^4.21.2",
     "lucide-react": "^0.546.0",
     "react": "^19.0.1",
     "react-dom": "^19.0.1",
-    "vite": "^8.3.0",
-    "express": "^4.21.2",
-    "dotenv": "^17.2.3"
+    "vite": "^8.3.0"
   },
   "devDependencies": {
+    "@capacitor/cli": "^7.6.11",
+    "@types/express": "^4.17.21",
     "@types/node": "^22.14.0",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "autoprefixer": "^10.4.21",
+    "electron": "^35.7.5",
+    "electron-builder": "^26.18.1",
     "esbuild": "^0.28.0",
     "tailwindcss": "^4.3.3",
     "tsx": "^4.21.0",
-    "typescript": "^7.0.2",
-    "@types/express": "^4.17.21"
+    "typescript": "^7.0.2"
   }
 }

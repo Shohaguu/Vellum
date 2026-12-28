@@ -218,6 +218,7 @@ export class RoomUI {
     const labels = activeIds.map((id) => (id === 'candle' && c ? `candle, ${m} minutes left` : LIGHTS[id].label));
     nameIt(b, labels.length ? `Light and room: ${labels.join(' + ')}` : 'Light and room');
     this.syncVignette(L);
+    this.syncScrollAppearance && this.syncScrollAppearance();
     if ($('light-pop').hidden) return;
     for (const t of $('lp-lights').children) t.setAttribute('aria-pressed', String(L.isOn(t.dataset.light)));
     $('lp-dark').setAttribute('aria-pressed', String(L.dark));

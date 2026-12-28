@@ -1,0 +1,8 @@
+{
+  "appId": "com.shohag.vellum",
+  "appName": "Vellum",
+  "webDir": "public",
+  "server": {
+    "androidScheme": "https"
+  }
+}

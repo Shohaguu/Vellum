@@ -27,6 +27,7 @@ import { Gestures } from './gestures.js';
 import { View } from './reader-view.js';
 import { Words } from './words.js';
 import { Thumbs } from './thumbs.js';
+import { ScrollReader, loadReaderMode, saveReaderMode } from './ui-reader.js';
 import { clamp, lerp, seg, easeInOutCubic, easeOutCubic, easeInOutSine, smoothDamp, smoothstep } from './anim.js';
 
 // (s) A book opens a few leaves short of your place, as a hand opens it; those last ones fall over after the cover.
@@ -86,11 +87,68 @@ export class Reader {
     this.raycaster = new THREE.Raycaster();
     this.lastTap = { t: 0, x: 0, y: 0 };
     this.poses = { a: pose(), b: pose(), c: pose(), out: pose(), from: pose() };
+    this.mode = loadReaderMode();
+    this.scrollReader = null;
+  }
+
+  ensureScrollReader() {
+    if (!this.scrollReader) this.scrollReader = new ScrollReader(this);
+    return this.scrollReader;
   }
 
 
   get isOpen() {
     return this.active;
+  }
+
+  get isScrollMode() {
+    return this.active && this.mode === 'scroll';
+  }
+
+  currentLogicalPage() {
+    if (!this.d) return 1;
+    if (this.scrollReader && this.scrollReader.active) return clamp(this.scrollReader.currentPage, firstInside(this.d.from), this.d.pages);
+    if (this.solo) return clamp(this.pageHere(), firstInside(this.d.from), this.d.pages);
+    const { left, right } = this.spreadPages();
+    return clamp(left ?? right ?? this.d.pages, firstInside(this.d.from), this.d.pages);
+  }
+
+  setMode(mode) {
+    const next = mode === 'scroll' ? 'scroll' : 'flip';
+    saveReaderMode(next);
+    if (this.mode === next) {
+      this.app.ui.syncReaderModeUI && this.app.ui.syncReaderModeUI(next);
+      return;
+    }
+    const page = this.active && this.d ? this.currentLogicalPage() : 1;
+    this.mode = next;
+    this.app.ui.syncReaderModeUI && this.app.ui.syncReaderModeUI(next);
+    if (!this.active) return;
+    if (next === 'scroll') {
+      // Stop any in-flight 3D page turn and switch straight to exact page in vertical scroll.
+      this.finishFlights(true);
+      this.lifted = null;
+      this.dropPicked();
+      this.setTool(null);
+      if (this.app.magnifier.enabled) this.app.toggleMagnifier();
+      this.s = this.sTarget = this.spreadWith(page);
+      this.side = this.sideWith(page);
+      this.ensureScrollReader().enter(page);
+      this.updateBar();
+    } else {
+      const landed = this.scrollReader && this.scrollReader.active ? this.scrollReader.leave() : page;
+      this.s = this.sTarget = clamp(this.spreadWith(landed), 0, this.d.leaves);
+      this.side = this.sideWith(landed);
+      this.finishFlights(true);
+      this.layStacks();
+      this.home();
+      this.prefetchSpread(this.s, 0);
+      this.refreshAllLeafTextures();
+      this.updateBar();
+      clearTimeout(this._saveT);
+      this._saveT = setTimeout(() => this.saveSpread(), 400);
+      this.app.invalidate();
+    }
   }
 
 
@@ -238,6 +296,7 @@ export class Reader {
         if (painter) this.painters.push(painter);
         this.doc = doc;
         this.docs = [doc];
+        if (this.scrollReader && this.scrollReader.active) this.scrollReader.attachDoc(doc);
         this.readText(doc);
         if (this.meta.size / d.pages > 24e3) this.moreHands(); // (pictures of pages, then)
         // your place first, then the pages seen while opening
@@ -257,7 +316,13 @@ export class Reader {
 
     this.meta.openedAt = Date.now();
     store.putBook(this.meta).catch(() => {});
+    this.mode = loadReaderMode();
     app.ui.setReading(true, this);
+    if (this.mode === 'scroll') {
+      const sp = this.spreadPages(this.sTarget);
+      const startPage = at != null ? clamp(at, firstInside(d.from), d.pages) : this.meta.side != null ? (sp[this.meta.side ? 'right' : 'left'] ?? sp.left ?? sp.right ?? firstInside(d.from)) : this.solo ? this.pageHere(this.sTarget, this.side) : (sp.left ?? sp.right ?? firstInside(d.from));
+      this.ensureScrollReader().enter(startPage);
+    }
     this.updateBar();
     app.invalidate();
   }
@@ -275,6 +340,11 @@ export class Reader {
       this.fan.jump.stop();
       this.s = this.fan.s1;
       this.fan = null;
+    }
+    if (this.scrollReader && this.scrollReader.active) {
+      const landed = this.scrollReader.leave();
+      this.s = this.sTarget = clamp(this.spreadWith(landed), 0, this.d.leaves);
+      this.side = this.sideWith(landed);
     }
     clearTimeout(this._saveT);
     this.saveSpread(); // (as long as it is known where you were)
@@ -358,6 +428,7 @@ export class Reader {
   /** `again`: only to be opened anew. */
   finishClose(again = false) {
     const app = this.app;
+    if (this.scrollReader && this.scrollReader.active) this.scrollReader.leave();
     for (const leaf of this.leafOf.values()) this.releaseLeaf(leaf);
     this.leafOf.clear();
     this.root.remove(this.model.group);
@@ -946,6 +1017,10 @@ export class Reader {
   goToPage(page) {
     if (!this.active) return;
     page = clamp(page, firstInside(this.d.from), this.d.pages);
+    if (this.isScrollMode && this.scrollReader && this.scrollReader.active) {
+      this.scrollReader.scrollToPage(page, false);
+      return;
+    }
     this.jumpTo(this.spreadWith(page), this.sideWith(page));
   }
 
@@ -1009,7 +1084,7 @@ export class Reader {
     if (!this.meta || !this.active || this.held) return;
     // your place is where you are; if you went there from somewhere, the way back is kept with it
     this.meta.spread = this.s;
-    if (this.solo) this.meta.side = this.side;
+    if (this.solo || this.isScrollMode) this.meta.side = this.side;
     else delete this.meta.side;
     if (this.finger) this.meta.back = { s: this.finger.s, side: this.finger.side, spot: this.finger.spot || null };
     else delete this.meta.back;
@@ -1126,9 +1201,13 @@ export class Reader {
 
   updateBar() {
     if (!this.active) return;
+    const inScroll = this.isScrollMode && this.scrollReader && this.scrollReader.active;
     let { left, right } = this.spreadPages();
     const { solo } = this;
-    if (solo) [left, right] = [this.pageHere(), null];
+    if (inScroll) {
+      left = this.scrollReader.currentPage;
+      right = null;
+    } else if (solo) [left, right] = [this.pageHere(), null];
     this.app.ui.updateReaderBar({
       left: left ?? (right ? null : this.d.pages), // (the last leaf's blank back: you are still at the last page)
       right,
@@ -1136,8 +1215,8 @@ export class Reader {
       pages: this.d.pages,
       tool: this.tool,
       bookmarked: (this.meta.bookmarks || []).includes(this.s),
-      canPrev: this.s > 0 || this.across(-1),
-      canNext: this.s < this.d.leaves || this.across(1),
+      canPrev: inScroll ? left > firstInside(this.d.from) : this.s > 0 || this.across(-1),
+      canNext: inScroll ? left < this.d.pages : this.s < this.d.leaves || this.across(1),
       undo: this.ink ? this.ink.undoStack.length > 0 : false,
       redo: this.ink ? this.ink.redoStack.length > 0 : false,
     });
@@ -1161,6 +1240,28 @@ export class Reader {
   key(e) {
     if (!this.active) return false;
     const k = e.key;
+    if (this.isScrollMode) {
+      if (e.metaKey || e.ctrlKey) return false;
+      if (k === 'Escape') {
+        this.close();
+        return true;
+      }
+      if (k === 'b') {
+        this.toggleBookmark();
+        return true;
+      }
+      if (k === 'v') {
+        this.setMode('flip');
+        return true;
+      }
+      if (k === 'Home' || k === 'End') {
+        if (this.scrollReader && this.scrollReader.active) {
+          this.scrollReader.scrollToPage(k === 'End' ? this.d.pages : firstInside(this.d.from), false);
+        }
+        return true;
+      }
+      return false;
+    }
     if (e.metaKey || e.ctrlKey) {
       const c = k.toLowerCase();
       if (c === 'z') this.undo(e.shiftKey);

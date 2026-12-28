@@ -18,7 +18,7 @@
 <link rel="icon" href="/icons/icon-192.png" type="image/png">
 <link rel="apple-touch-icon" href="/icons/icon-180.png">
 <link rel="preload" href="fonts/folio-serif.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="css/app.css?v=20261231">
+<link rel="stylesheet" href="css/app.css?v=20261233">
 <script type="importmap">{ "imports": { "three": "./vendor/three/three.module.min.js" } }</script>
 </head>
 <!-- .s: only on the shelf; .r: only while a book is open. Icons and names: ui.js -->
@@ -30,6 +30,10 @@
 <header id="bar">
   <div class="cap">
     <button type="button" class="ib r" id="rb-close" data-i="left" data-n="Back to the shelf"></button>
+    <div class="rb-mode-seg r" id="rb-mode-toggle" role="group" aria-label="Reading mode">
+      <button type="button" class="ib" id="rb-mode-flip" data-mode="flip" data-i="flipMode" data-n="Book Flip mode" aria-pressed="true"></button>
+      <button type="button" class="ib" id="rb-mode-scroll" data-mode="scroll" data-i="scrollMode" data-n="Vertical Scroll mode" aria-pressed="false"></button>
+    </div>
     <button type="button" class="ib" id="now-btn" data-i="index" data-n="All books"></button>
     <button type="button" class="ib" id="find-btn" data-i="loupe" data-n="Search"></button>
     <button type="button" class="ib s" id="sort-btn" data-i="arrange" data-n="Arrange the shelf" aria-haspopup="true" aria-expanded="false"></button>
@@ -49,6 +53,14 @@
     <button type="button" class="ib r" id="rb-close-x" data-i="close" data-n="Close book"></button>
   </div>
 </header>
+
+<section id="scroll-reader" hidden aria-label="Continuous vertical PDF reader">
+  <div id="scroll-inner">
+    <div id="scroll-pages"></div>
+  </div>
+</section>
+<button type="button" id="sv-page-pill" aria-label="Current page"><span id="sv-page-cur">1</span><i aria-hidden="true">/</i><span id="sv-page-total">1</span></button>
+<div id="sv-zoom-pill" aria-hidden="true" hidden>100%</div>
 
 <div id="move-bar" role="region" aria-label="Move selected book to a shelf" hidden></div>
 
@@ -180,6 +192,6 @@
 <input type="file" id="cover-input" accept="image/*" hidden>
 <input type="file" id="backup-input" accept=".zip,application/zip" hidden>
 
-<script type="module" src="js/main.js?v=20261231"></script>
+<script type="module" src="js/main.js?v=20261233"></script>
 </body>
 </html>

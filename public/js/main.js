@@ -163,10 +163,12 @@ class App {
     await this.loadLibrary();
     this.resize();
     this.lighting.restore(); // the room light left on last time
-    this.emptyBin(); // (books removed last time)
     this.ui.syncLight(this.lighting);
-    store.persist();
     requestAnimationFrame((t) => this.frame(t));
+    setTimeout(() => {
+      this.emptyBin(); // (books removed last time)
+      store.persist();
+    }, 0);
     setTimeout(() => this.reader.warm(), 1500); // the open book's parts and shaders, before the first one opens
   }
 
@@ -1918,6 +1920,7 @@ class App {
   }
 
   onWheel(e) {
+    if (this.reader.isScrollMode) return;
     e.preventDefault();
     if (this.reader.isOpen) {
       this.reader.wheel(e);
@@ -2206,39 +2209,41 @@ app.init().catch((err) => {
   document.body.insertAdjacentHTML('beforeend', `<p style="position:fixed;left:16px;bottom:60px;font:12px monospace">Could not start: ${String(err.message || err)}</p>`);
 });
 
-// Offline support. Service workers need a secure context (https:// or localhost); skip in preview
-// iframes, localhost, or when ?dev is in the URL so a cached copy never shadows live changes.
+// Offline support. Deferred until after initial WebGL shelf render so sw.js checks never compete with startup.
 if ('serviceWorker' in navigator && window.isSecureContext) {
-  let inPreviewFrame = false;
-  try {
-    inPreviewFrame = window.self !== window.top;
-  } catch {
-    inPreviewFrame = true;
-  }
-  const skipSw =
-    new URLSearchParams(location.search).has('dev') ||
-    location.hostname === 'localhost' ||
-    location.hostname === '127.0.0.1' ||
-    inPreviewFrame;
-  if (!skipSw) {
-    const hadController = !!navigator.serviceWorker.controller;
-    let refreshing = false;
-    navigator.serviceWorker.addEventListener('controllerchange', () => {
-      if (!hadController || refreshing) return;
-      refreshing = true;
-      location.reload();
-    });
-    navigator.serviceWorker
-      .register('sw.js')
-      .then((reg) => reg.update().catch(() => {}))
-      .catch(() => {});
-  } else {
-    // Release any previously registered worker & folio-* caches so stale files can't shadow dev/preview.
-    navigator.serviceWorker
-      .getRegistrations()
-      .then((regs) => Promise.all(regs.map((r) => r.unregister().catch(() => false))))
-      .then(() => ('caches' in window ? caches.keys() : []))
-      .then((keys) => Promise.all(keys.filter((k) => k.startsWith('folio-')).map((k) => caches.delete(k).catch(() => false))))
-      .catch(() => {});
-  }
+  const setupSw = () => {
+    let inPreviewFrame = false;
+    try {
+      inPreviewFrame = window.self !== window.top;
+    } catch {
+      inPreviewFrame = true;
+    }
+    const skipSw =
+      new URLSearchParams(location.search).has('dev') ||
+      location.hostname === 'localhost' ||
+      location.hostname === '127.0.0.1' ||
+      inPreviewFrame;
+    if (!skipSw) {
+      const hadController = !!navigator.serviceWorker.controller;
+      let refreshing = false;
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        if (!hadController || refreshing) return;
+        refreshing = true;
+        location.reload();
+      });
+      navigator.serviceWorker
+        .register('sw.js')
+        .then((reg) => reg.update().catch(() => {}))
+        .catch(() => {});
+    } else {
+      // Release any previously registered worker & folio-* caches so stale files can't shadow dev/preview.
+      navigator.serviceWorker
+        .getRegistrations()
+        .then((regs) => Promise.all(regs.map((r) => r.unregister().catch(() => false))))
+        .then(() => ('caches' in window ? caches.keys() : []))
+        .then((keys) => Promise.all(keys.filter((k) => k.startsWith('folio-')).map((k) => caches.delete(k).catch(() => false))))
+        .catch(() => {});
+    }
+  };
+  requestAnimationFrame(() => setTimeout(setupSw, 0));
 }

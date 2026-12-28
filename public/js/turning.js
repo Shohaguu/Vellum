@@ -222,9 +222,17 @@ export class Turning {
 
   /** On by a page (reader-view.js: with one page in view, that may be the other of the two). */
   next() {
+    if (this.isScrollMode && this.scrollReader && this.scrollReader.active) {
+      this.scrollReader.scrollToPage(this.scrollReader.currentPage + 1, false);
+      return true;
+    }
     return this.step(+1);
   }
   prev() {
+    if (this.isScrollMode && this.scrollReader && this.scrollReader.active) {
+      this.scrollReader.scrollToPage(this.scrollReader.currentPage - 1, false);
+      return true;
+    }
     return this.step(-1);
   }
 
@@ -232,6 +240,8 @@ export class Turning {
     if (!this.canTurn()) return false;
     if (this.flights.some((f) => f.dir !== dir || !this.flightCompletes(f))) return false;
     const n = this.flights.length;
+    // On portrait mobile (single-page flip), enforce strictly one leaf turn at a time.
+    if (this.solo && n > 0) return false;
     const k = dir > 0 ? this.s + n : this.s - 1 - n;
     const end = k < 0 || k >= this.d.leaves;
     if (end || n >= MOST) {

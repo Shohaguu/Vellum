@@ -14,6 +14,7 @@ import { BookUI } from './ui-book.js';
 import { TypeUI } from './ui-type.js';
 import { CatalogueUI } from './ui-catalogue.js';
 import { PWAUI } from './pwa.js';
+import { ReaderUI } from './ui-reader.js';
 
 // what opens from a button, and that button
 const POPS = {
@@ -44,6 +45,7 @@ export class UI {
     this.initPanel();
     this.initBook();
     this.initPWA();
+    this.initReaderMode();
   }
 
   bind() {
@@ -626,6 +628,7 @@ export class UI {
     this.syncShelfViews && this.syncShelfViews();
     this.syncOverviewButton();
     this.syncShelfRowActions();
+    this.syncReaderModeUI && this.syncReaderModeUI(this.app.reader ? this.app.reader.mode : undefined);
     this.pokeChrome();
   }
 
@@ -829,7 +832,7 @@ export class UI {
   }
 }
 
-for (const part of [ShelfUI, RoomUI, InkUI, PanelUI, BookUI, TypeUI, CatalogueUI, PWAUI]) {
+for (const part of [ShelfUI, RoomUI, InkUI, PanelUI, BookUI, TypeUI, CatalogueUI, PWAUI, ReaderUI]) {
   const props = Object.getOwnPropertyDescriptors(part.prototype);
   delete props.constructor;
   Object.defineProperties(UI.prototype, props);

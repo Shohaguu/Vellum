@@ -73,6 +73,8 @@ export const ICON = {
   focus: svg('<circle cx="12" cy="12" r="8.2" opacity=".45"/><circle cx="12" cy="12" r="3.4"/>'),
   moveShelf: svg('<path d="M4 17.5h16M7 14V6h3v8M12.5 14V8h3v6M17.5 6.5 20 9l-2.5 2.5M14.5 9H20"/>'),
   hand: svg('<path d="M10.4 11.4V5.2a1.25 1.25 0 0 1 2.5 0v5.2M12.9 10.4V4.4a1.25 1.25 0 0 1 2.5 0v6M15.4 10.5V6a1.25 1.25 0 0 1 2.5 0v7.4a5.8 5.8 0 0 1-5.8 5.8h-.5a5.5 5.5 0 0 1-4.9-3l-1.8-3.6a1.25 1.25 0 0 1 2.1-1.3l3.4 3z"/>'),
+  flipMode: svg(`<path d="${BOOK}"/>`),
+  scrollMode: svg('<rect x="5.5" y="3.8" width="13" height="6.8" rx="1.4"/><rect x="5.5" y="13.4" width="13" height="6.8" rx="1.4"/><path d="M9 7.2h6M9 16.8h6"/>'),
 };
 
 /** A button (or other element) shows an icon and keeps its name: for VoiceOver, and as a mouse's tooltip. */
