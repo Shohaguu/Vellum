@@ -3145,3 +3145,118 @@ body[data-mode='reading'][data-reader-mode='scroll']:not([data-chrome='hidden'])
     padding: calc(var(--t) + 42px) 0 calc(var(--b) + 14px);
   }
 }
+
+/* ── In-app update notifier (Electron & Capacitor builds only) ── */
+#vellum-update {
+  position: fixed;
+  left: 50%;
+  bottom: calc(var(--b) + 18px);
+  transform: translateX(-50%);
+  z-index: 42;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  max-width: min(520px, calc(100vw - 28px));
+  padding: 10px 12px 10px 16px;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--panel) 92%, transparent);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+  border: 1px solid var(--fill2);
+  box-shadow: var(--lift);
+  color: var(--fg);
+  font-family: var(--ui);
+  font-size: 13px;
+  line-height: 1.35;
+  animation: vellum-upd-in 0.24s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+body[data-mode='reading']:not([data-chrome='hidden']) #vellum-update {
+  bottom: calc(var(--b) + 84px);
+}
+
+#vellum-update .upd-text {
+  color: var(--fg);
+  white-space: nowrap;
+}
+
+#vellum-update .upd-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+#vellum-update .upd-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 9px;
+  border: 0;
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1;
+  text-decoration: none;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: opacity 0.15s ease, background 0.15s ease;
+}
+
+#vellum-update .upd-primary {
+  background: var(--fg);
+  color: var(--panel);
+}
+
+#vellum-update .upd-primary:hover {
+  opacity: 0.9;
+}
+
+#vellum-update .upd-later {
+  background: var(--fill);
+  color: var(--text2);
+}
+
+#vellum-update .upd-later:hover {
+  background: var(--fill2);
+  color: var(--fg);
+}
+
+@keyframes vellum-upd-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 10px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+}
+
+@media (max-width: 640px) {
+  #vellum-update {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+    width: calc(100vw - 24px);
+    padding: 12px 14px;
+    bottom: calc(var(--b) + 14px);
+  }
+  body[data-mode='reading']:not([data-chrome='hidden']) #vellum-update {
+    bottom: calc(var(--b) + 74px);
+  }
+  #vellum-update .upd-text {
+    white-space: normal;
+    text-align: center;
+  }
+  #vellum-update .upd-actions {
+    justify-content: center;
+  }
+  #vellum-update .upd-btn {
+    flex: 1;
+    height: 36px;
+  }
+}
+

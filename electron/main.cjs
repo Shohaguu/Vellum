@@ -121,17 +121,35 @@ function startStaticServer() {
       stream.pipe(res);
     });
 
-    srv.on('error', reject);
-    srv.listen(0, '127.0.0.1', () => {
-      const addr = srv.address();
-      if (!addr || typeof addr === 'string') {
-        reject(new Error('Could not bind local server address'));
-        return;
-      }
-      server = srv;
-      appOrigin = `http://127.0.0.1:${addr.port}`;
-      resolve(appOrigin);
-    });
+    const PRIMARY_PORT = 47831;
+    const MAX_PORT = 47835;
+
+    const tryListen = (port) => {
+      const onError = (err) => {
+        srv.removeListener('listening', onListening);
+        if (err && err.code === 'EADDRINUSE' && port < MAX_PORT) {
+          tryListen(port + 1);
+          return;
+        }
+        reject(err);
+      };
+      const onListening = () => {
+        srv.removeListener('error', onError);
+        const addr = srv.address();
+        if (!addr || typeof addr === 'string') {
+          reject(new Error('Could not bind local server address'));
+          return;
+        }
+        server = srv;
+        appOrigin = `http://127.0.0.1:${addr.port}`;
+        resolve(appOrigin);
+      };
+      srv.once('error', onError);
+      srv.once('listening', onListening);
+      srv.listen(port, '127.0.0.1');
+    };
+
+    tryListen(PRIMARY_PORT);
   });
 }
 
