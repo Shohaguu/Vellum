@@ -129,11 +129,11 @@ export class Reader {
       this.finishFlights(true);
       this.lifted = null;
       this.dropPicked();
-      this.setTool(null);
       if (this.app.magnifier.enabled) this.app.toggleMagnifier();
       this.s = this.sTarget = this.spreadWith(page);
       this.side = this.sideWith(page);
       this.ensureScrollReader().enter(page);
+      this.scrollReader.syncDrawingState();
       this.updateBar();
     } else {
       const landed = this.scrollReader && this.scrollReader.active ? this.scrollReader.leave() : page;
@@ -271,7 +271,10 @@ export class Reader {
 
     this.ink = new InkLayer(this.meta.id, d.Wp / d.Hp, (page) => this.onInkChanged(page), () => app.invalidate());
     this.ink.onLost = () => app.ui.toast('No room left: your last marks could not be saved', 6000);
-    this.ink.load().then(() => this.refreshAllLeafTextures());
+    this.ink.load().then(() => {
+      this.refreshAllLeafTextures();
+      if (this.scrollReader && this.scrollReader.active) this.scrollReader.refreshAllInk();
+    });
     this.placeLightFrame();
     this.measureView();
     this.computeTexHeight();
@@ -1107,6 +1110,7 @@ export class Reader {
     this.dropPicked();
     this.readyWords();
     this.app.canvas.style.cursor = this.tool ? 'crosshair' : 'default';
+    if (this.scrollReader && this.scrollReader.active) this.scrollReader.syncDrawingState();
     this.updateBar();
   }
 
@@ -1116,8 +1120,13 @@ export class Reader {
     const page = again ? this.ink.redo() : this.ink.undo();
     this.updateBar();
     if (page) {
-      const s = this.spreadWith(page);
-      if (s !== this.s && this.phase === 'reading') this.jumpTo(s, this.sideWith(page));
+      if (this.isScrollMode && this.scrollReader && this.scrollReader.active) {
+        this.scrollReader.refreshInk(page);
+        if (!this.scrollReader.visiblePages.has(page)) this.scrollReader.scrollToPage(page, false);
+      } else {
+        const s = this.spreadWith(page);
+        if (s !== this.s && this.phase === 'reading') this.jumpTo(s, this.sideWith(page));
+      }
     }
     this.app.invalidate();
   }
@@ -1241,14 +1250,40 @@ export class Reader {
     if (!this.active) return false;
     const k = e.key;
     if (this.isScrollMode) {
-      if (e.metaKey || e.ctrlKey) return false;
+      if (e.metaKey || e.ctrlKey) {
+        const c = k.toLowerCase();
+        if (c === 'z') this.undo(e.shiftKey);
+        else if (c === 'y') this.undo(true);
+        else return false;
+        return true;
+      }
       if (k === 'Escape') {
         const ui = this.app.ui;
         if (ui && (ui.popped || (ui.popClosedAt && performance.now() - ui.popClosedAt < 350))) {
           if (ui.closePopovers) ui.closePopovers();
           return true;
         }
+        if (this.tool) {
+          this.setTool(null);
+          return true;
+        }
         this.close();
+        return true;
+      }
+      if (k === 'h') {
+        this.setTool('yellow');
+        return true;
+      }
+      if (k === 'p') {
+        this.setTool('pen');
+        return true;
+      }
+      if (k === 'g') {
+        this.setTool('pencil');
+        return true;
+      }
+      if (k === 'e') {
+        this.setTool('eraser');
         return true;
       }
       if (k === 'b') {

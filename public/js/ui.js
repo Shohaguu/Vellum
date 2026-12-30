@@ -26,6 +26,7 @@ const POPS = {
   'shelf-add-pop': null,
   'move-shelf-pop': null,
   'delete-shelf-pop': null,
+  'delete-book-pop': null,
   'new-shelf-pop': 'new-shelf-btn',
 };
 
@@ -86,6 +87,13 @@ export class UI {
         if (m) this.openMoveShelfPop($('move-book-btn'), m);
       });
     }
+    if ($('remove-book-btn')) {
+      on('remove-book-btn', (e) => {
+        e.stopPropagation();
+        const m = this.app.currentMeta();
+        if (m) this.openDeleteBookPop($('remove-book-btn'), m);
+      });
+    }
     const rowActions = $('shelf-row-actions');
     if (rowActions) {
       rowActions.addEventListener('click', (e) => {
@@ -128,6 +136,21 @@ export class UI {
       });
     }
     if ($('del-shelf-cancel')) on('del-shelf-cancel', () => this.closePopovers());
+
+    this.deleteBookTarget = null;
+    if ($('del-book-yes')) {
+      on('del-book-yes', async () => {
+        const meta = this.deleteBookTarget;
+        this.deleteBookTarget = null;
+        this.closePopovers();
+        if (!meta) return;
+        if (this.app.movingBook === meta.id) this.app.setMovingBook(null);
+        await this.app.removeBook(meta);
+        this.syncMoveButton();
+        this.syncShelfViews && this.syncShelfViews();
+      });
+    }
+    if ($('del-book-cancel')) on('del-book-cancel', () => this.closePopovers());
 
     this.shelfAddTarget = null;
     if ($('shelf-add-files')) {
@@ -328,6 +351,21 @@ export class UI {
     if (this.pop('delete-shelf-pop', true, anchor)) this.placePop();
   }
 
+  /** Confirmation menu for removing a single book from the shelf and IndexedDB. */
+  openDeleteBookPop(anchor, meta) {
+    if (!anchor || !meta) return;
+    if (this.popped && this.popped.id === 'delete-book-pop' && this.popped.by === anchor) {
+      this.shut('delete-book-pop');
+      return;
+    }
+    this.deleteBookTarget = meta;
+    const title = $('delete-book-title');
+    if (title) title.textContent = `Remove "${meta.title}"?`;
+    const sub = $('delete-book-sub');
+    if (sub) sub.textContent = 'This removes the book and its annotations from your library.';
+    if (this.pop('delete-book-pop', true, anchor)) this.placePop();
+  }
+
   /** Open the custom shelf creation popover anchored to the triggering button. */
   openNewShelfPop(anchor) {
     const by = anchor || $('new-shelf-btn');
@@ -397,11 +435,12 @@ export class UI {
 
   syncMoveButton() {
     const btn = $('move-book-btn');
-    if (!btn) return;
     const app = this.app;
     const is3d = !this.shelfView || this.shelfView === '3d';
-    const show = !this.reading && is3d && app.metas.length > 0 && (app.shelves || []).length > 0 && !!app.currentMeta();
-    btn.hidden = !show;
+    const hasBook = !this.reading && is3d && app.metas.length > 0 && !!app.currentMeta();
+    if (btn) btn.hidden = !(hasBook && (app.shelves || []).length > 0);
+    const remBtn = $('remove-book-btn');
+    if (remBtn) remBtn.hidden = !hasBook;
   }
 
   syncMoveBar() {
@@ -425,6 +464,7 @@ export class UI {
       `<span class="mb-title">Move <strong>${esc(meta.title)}</strong> to:</span>` +
       `<div class="mb-targets">${chips}</div>` +
       `<button type="button" class="mb-chip" data-mb-open="1">Open</button>` +
+      `<button type="button" class="mb-chip mb-danger" data-mb-delete="1" aria-haspopup="dialog" aria-expanded="false">Remove</button>` +
       `<button type="button" class="ib" data-mb-cancel="1" aria-label="Cancel">${ICON.close}</button>`;
     bar.hidden = false;
     bar.onclick = async (e) => {
@@ -443,6 +483,11 @@ export class UI {
         app.setMovingBook(null);
         app.setOverviewZoom(0);
         app.openBookById(meta.id);
+        return;
+      }
+      const delBtn = e.target.closest('[data-mb-delete]');
+      if (delBtn) {
+        this.openDeleteBookPop(delBtn, meta);
         return;
       }
       if (e.target.closest('[data-mb-cancel]')) {

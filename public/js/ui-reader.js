@@ -5,6 +5,7 @@
 
 import * as pdfjsLib from '../vendor/pdfjs/pdf.min.mjs';
 import { clamp } from './anim.js';
+import { drawStroke } from './ink.js';
 import { firstInside } from './leaves.js';
 import { LIGHTS } from './lighting.js';
 import { $ } from './ui-common.js';
@@ -110,6 +111,7 @@ export class ScrollReader {
     this.pillCur = null;
     this.pillTotal = null;
     this.zoomPill = null;
+    this.drawState = null; // { pointerId, page, slot, tool, rect, raf }
   }
 
   ensureElements() {
@@ -154,6 +156,7 @@ export class ScrollReader {
       (e) => {
         if (!this.active) return;
         if (e.touches.length === 2) {
+          if (this.drawState) this.cancelDraw();
           const [a, b] = e.touches;
           const dist = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) || 1;
           const rect = this.inner.getBoundingClientRect();
@@ -202,6 +205,7 @@ export class ScrollReader {
         return;
       }
       if (e.type === 'touchend' && e.touches.length === 0 && e.changedTouches.length === 1 && !this.pinch) {
+        if (this.reader.tool) return;
         const ui = this.app.ui;
         if (e.target && e.target.closest && e.target.closest('#light-pop, .pop, #bar, #tray, #reader-exit, #sv-page-pill')) return;
         if (ui && (ui.popped || (ui.popClosedAt && performance.now() - ui.popClosedAt < 340))) {
@@ -224,7 +228,7 @@ export class ScrollReader {
           this.lastTap = { t: now, x: t.clientX, y: t.clientY };
           clearTimeout(this._singleTapT);
           this._singleTapT = setTimeout(() => {
-            if (this.active && !this.pinch && !(ui && ui.popped)) {
+            if (this.active && !this.pinch && !this.reader.tool && !(ui && ui.popped)) {
               const s = window.getSelection && window.getSelection();
               if (!s || !s.toString()) this.app.ui.toggleChrome();
             }
@@ -235,9 +239,15 @@ export class ScrollReader {
     el.addEventListener('touchend', endTouch, { passive: true });
     el.addEventListener('touchcancel', () => this.finishPinch(), { passive: true });
 
-    // Desktop double-click zoom & single-click chrome toggle (outside text selection)
+    // Pen / pencil / highlighter / eraser drawing directly on scrolled PDF pages
+    el.addEventListener('pointerdown', (e) => this.onDrawDown(e));
+    el.addEventListener('pointermove', (e) => this.onDrawMove(e));
+    el.addEventListener('pointerup', (e) => this.onDrawUp(e));
+    el.addEventListener('pointercancel', (e) => this.onDrawUp(e, true));
+
+    // Desktop double-click zoom & single-click chrome toggle (outside text selection / drawing)
     el.addEventListener('dblclick', (e) => {
-      if (!this.active) return;
+      if (!this.active || this.reader.tool) return;
       const sel = window.getSelection && window.getSelection();
       if (sel && sel.toString().trim().length > 0) return;
       const nextZ = this.zoom > 1.15 ? 1 : DOUBLE_TAP_ZOOM;
@@ -372,6 +382,7 @@ export class ScrollReader {
     this.computeBaseWidth();
     this.buildSlots();
     this.syncAppearance();
+    this.syncDrawingState();
     this.updatePill();
     this.wakePill();
     this.pendingScrollPage = this.currentPage;
@@ -416,10 +427,12 @@ export class ScrollReader {
       this.ioTrack.disconnect();
       this.ioTrack = null;
     }
+    this.cancelDraw();
     if (this.pinch) this.pinch = null;
     if (this.el) {
       this.el.hidden = true;
       this.el.dataset.zoomed = 'false';
+      this.el.dataset.drawing = 'false';
     }
     if (this.inner) {
       this.inner.style.transform = '';
@@ -463,9 +476,11 @@ export class ScrollReader {
         n,
         el,
         canvas: null,
+        inkCanvas: null,
         textLayer: null,
         ratio: this.aspect, // W / H
         renderedKey: '',
+        inkKey: '',
         textDone: false,
         queued: false,
         rendering: false,
@@ -485,10 +500,14 @@ export class ScrollReader {
     const warm = document.createElement('div');
     warm.className = 'sr-warm-overlay';
     warm.setAttribute('aria-hidden', 'true');
+    const inkCv = document.createElement('canvas');
+    inkCv.className = 'sr-ink-canvas';
+    inkCv.setAttribute('aria-hidden', 'true');
     const tl = document.createElement('div');
     tl.className = 'sr-text-layer';
-    slot.el.append(cv, paper, warm, tl);
+    slot.el.append(cv, paper, warm, inkCv, tl);
     slot.canvas = cv;
+    slot.inkCanvas = inkCv;
     slot.textLayer = tl;
   }
 
@@ -823,6 +842,7 @@ export class ScrollReader {
       scratch.width = scratch.height = 1;
       slot.renderedKey = `${w}x${this.zoom.toFixed(2)}`;
       slot.el.classList.add('ready');
+      this.renderInkSlot(slot);
 
       // Lightweight selectable text layer for the current/visible page
       if (Math.abs(slot.n - this.currentPage) <= 2) {
@@ -872,6 +892,166 @@ export class ScrollReader {
     }
   }
 
+  syncDrawingState() {
+    if (!this.el) return;
+    const tool = this.reader && this.reader.tool;
+    this.el.dataset.drawing = tool ? 'true' : 'false';
+    this.el.dataset.drawTool = tool || '';
+    if (!tool && this.drawState) this.cancelDraw();
+  }
+
+  onDrawDown(e) {
+    if (!this.active || !this.reader.tool || !this.reader.ink) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    if (this.pinch) return;
+    const pageEl = e.target && e.target.closest ? e.target.closest('.sr-page') : null;
+    if (!pageEl) return;
+    const n = parseInt(pageEl.dataset.page, 10);
+    const slot = this.slots.get(n);
+    if (!slot) return;
+    const ui = this.app.ui;
+    if (ui && ui.popped) {
+      ui.closePopovers();
+      return;
+    }
+    e.preventDefault();
+    e.stopPropagation();
+    const tool = this.reader.tool;
+    this.ensureSlotContent(slot);
+    const rect = slot.el.getBoundingClientRect();
+    const u = clamp((e.clientX - rect.left) / Math.max(1, rect.width), 0, 1);
+    const v = clamp((e.clientY - rect.top) / Math.max(1, rect.height), 0, 1);
+    this.setCurrentPage(n);
+    try {
+      this.el.setPointerCapture?.(e.pointerId);
+    } catch {
+      /* ignore */
+    }
+    this.drawState = { pointerId: e.pointerId, page: n, slot, tool, rect, raf: 0 };
+    if (tool === 'eraser') {
+      if (this.reader.ink.eraseAt(n, u, v)) {
+        this.renderInkSlot(slot);
+        this.reader.updateBar();
+      }
+      return;
+    }
+    const pressure = e.pointerType === 'pen' ? e.pressure : null;
+    const tilt = e.pointerType === 'pen' && Number.isFinite(e.altitudeAngle) ? e.altitudeAngle : null;
+    this.reader.ink.begin(n, tool, u, v, pressure, tilt);
+    this.scheduleInkDraw();
+  }
+
+  onDrawMove(e) {
+    const ds = this.drawState;
+    if (!ds || ds.pointerId !== e.pointerId || !this.active || !this.reader.ink) return;
+    e.preventDefault();
+    const rect = ds.rect;
+    const u = clamp((e.clientX - rect.left) / Math.max(1, rect.width), 0, 1);
+    const v = clamp((e.clientY - rect.top) / Math.max(1, rect.height), 0, 1);
+    if (ds.tool === 'eraser') {
+      if (this.reader.ink.eraseAt(ds.page, u, v)) {
+        this.renderInkSlot(ds.slot);
+        this.reader.updateBar();
+      }
+      return;
+    }
+    const pressure = e.pointerType === 'pen' ? e.pressure : null;
+    const tilt = e.pointerType === 'pen' && Number.isFinite(e.altitudeAngle) ? e.altitudeAngle : null;
+    this.reader.ink.extend(u, v, pressure, tilt);
+    this.scheduleInkDraw();
+  }
+
+  onDrawUp(e, cancel = false) {
+    const ds = this.drawState;
+    if (!ds || ds.pointerId !== e.pointerId) return;
+    e.stopPropagation();
+    if (ds.raf) {
+      cancelAnimationFrame(ds.raf);
+      ds.raf = 0;
+    }
+    try {
+      this.el.releasePointerCapture?.(e.pointerId);
+    } catch {
+      /* ignore */
+    }
+    this.drawState = null;
+    if (!this.reader.ink) return;
+    if (ds.tool !== 'eraser') {
+      if (cancel) this.reader.ink.cancel();
+      else this.reader.ink.end();
+      this.renderInkSlot(ds.slot);
+      this.reader.updateBar();
+    }
+  }
+
+  cancelDraw() {
+    const ds = this.drawState;
+    if (!ds) return;
+    if (ds.raf) cancelAnimationFrame(ds.raf);
+    this.drawState = null;
+    if (this.reader.ink && ds.tool !== 'eraser') {
+      this.reader.ink.cancel();
+      this.renderInkSlot(ds.slot);
+    }
+  }
+
+  scheduleInkDraw() {
+    const ds = this.drawState;
+    if (!ds || ds.raf) return;
+    ds.raf = requestAnimationFrame(() => {
+      if (this.drawState !== ds) return;
+      ds.raf = 0;
+      this.renderInkSlot(ds.slot);
+    });
+  }
+
+  renderInkSlot(slot) {
+    const ink = this.reader && this.reader.ink;
+    if (!slot || !ink) return;
+    const strokes = ink.marks.get(slot.n);
+    const live = ink.live && ink.live.page === slot.n ? ink.liveForDrawing() : null;
+    const hasInk = (strokes && strokes.length > 0) || !!live;
+    if (!hasInk) {
+      if (slot.inkCanvas && (slot.inkCanvas.width > 1 || slot.inkCanvas.height > 1)) {
+        slot.inkCanvas.width = 1;
+        slot.inkCanvas.height = 1;
+      }
+      slot.inkKey = '';
+      return;
+    }
+    this.ensureSlotContent(slot);
+    const cv = slot.inkCanvas;
+    const cssW = slot.el.clientWidth || Math.round(this.baseWidth * this.zoom);
+    const cssH = slot.el.clientHeight || Math.round(cssW / slot.ratio);
+    const dpr = Math.min(window.devicePixelRatio || 1, this.app.isTouch ? 2 : 2.25);
+    const W = Math.max(2, Math.round(cssW * dpr));
+    const H = Math.max(2, Math.round(cssH * dpr));
+    if (cv.width !== W || cv.height !== H) {
+      cv.width = W;
+      cv.height = H;
+    }
+    const ctx = cv.getContext('2d');
+    ctx.clearRect(0, 0, W, H);
+    if (strokes) for (const s of strokes) drawStroke(ctx, s, W, H);
+    if (live) drawStroke(ctx, live, W, H);
+    slot.inkKey = `${W}x${H}`;
+  }
+
+  refreshInk(page) {
+    if (!this.active) return;
+    const slot = this.slots.get(page);
+    if (slot) this.renderInkSlot(slot);
+  }
+
+  refreshAllInk() {
+    if (!this.active) return;
+    for (const s of this.slots.values()) {
+      if (this.visiblePages.has(s.n) || Math.abs(s.n - this.currentPage) <= 3 || s.inkCanvas) {
+        this.renderInkSlot(s);
+      }
+    }
+  }
+
   scheduleEvict() {
     clearTimeout(this.evictT);
     this.evictT = setTimeout(() => this.evictFar(), 600);
@@ -888,6 +1068,11 @@ export class ScrollReader {
         s.renderedKey = '';
         s.el.classList.remove('ready');
       }
+      if (s.inkCanvas && (s.inkCanvas.width > 1 || s.inkCanvas.height > 1)) {
+        s.inkCanvas.width = 1;
+        s.inkCanvas.height = 1;
+        s.inkKey = '';
+      }
       if (s.textDone && s.textLayer) {
         s.textLayer.textContent = '';
         s.textDone = false;
@@ -901,7 +1086,12 @@ export class ScrollReader {
         s.canvas.width = 1;
         s.canvas.height = 1;
       }
+      if (s.inkCanvas) {
+        s.inkCanvas.width = 1;
+        s.inkCanvas.height = 1;
+      }
       s.renderedKey = '';
+      s.inkKey = '';
       if (s.textLayer) s.textLayer.textContent = '';
       s.textDone = false;
     }

@@ -105,6 +105,14 @@ export class PWAUI {
           if (entry && entry.meta) this.openMoveShelfPop(moveBtn, entry.meta);
           return;
         }
+        const remBtn = e.target.closest('[data-remove-book]');
+        if (remBtn) {
+          e.stopPropagation();
+          e.preventDefault();
+          const entry = this.app.shelf && this.app.shelf.all.get(remBtn.dataset.removeBook);
+          if (entry && entry.meta) this.openDeleteBookPop(remBtn, entry.meta);
+          return;
+        }
         const delBtn = e.target.closest('[data-del-shelf]');
         if (delBtn) {
           e.stopPropagation();
@@ -280,7 +288,10 @@ export class PWAUI {
                 <div class="sv-meta"><b>${esc(meta.title)}</b>${meta.author ? `<small>${esc(meta.author)}</small>` : ''}</div>
                 ${p ? `<div class="sv-bar"><i style="width:${p}%"></i></div>` : ''}
               </button>
-              ${canMove ? `<button type="button" class="ib sv-move" data-move-book="${esc(meta.id)}" aria-haspopup="menu" aria-expanded="false" aria-label="Move ${esc(meta.title)} to shelf" title="Move to shelf">${ICON.moveShelf}</button>` : ''}
+              <div class="sv-card-acts">
+                ${canMove ? `<button type="button" class="ib sv-move" data-move-book="${esc(meta.id)}" aria-haspopup="menu" aria-expanded="false" aria-label="Move ${esc(meta.title)} to shelf" title="Move to shelf">${ICON.moveShelf}</button>` : ''}
+                <button type="button" class="ib sv-del-book" data-remove-book="${esc(meta.id)}" aria-haspopup="dialog" aria-expanded="false" aria-label="Remove ${esc(meta.title)}" title="Remove book">${ICON.trash}</button>
+              </div>
             </div>`;
           })
           .join('');
@@ -299,6 +310,7 @@ export class PWAUI {
               <span class="sv-chev" aria-hidden="true">${ICON.right}</span>
             </button>
             ${canMove ? `<button type="button" class="ib sv-move sv-move-row" data-move-book="${esc(meta.id)}" aria-haspopup="menu" aria-expanded="false" aria-label="Move ${esc(meta.title)} to shelf" title="Move to shelf">${ICON.moveShelf}</button>` : ''}
+            <button type="button" class="ib sv-del-book sv-del-book-row" data-remove-book="${esc(meta.id)}" aria-haspopup="dialog" aria-expanded="false" aria-label="Remove ${esc(meta.title)}" title="Remove book">${ICON.trash}</button>
           </div>`;
         })
         .join('');

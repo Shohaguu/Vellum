@@ -20,28 +20,71 @@ export class InkUI {
       });
     }
     this.tools = [...document.querySelectorAll('#tray [data-tool]:not([data-tool="none"])')];
+    if (this.handBtn) {
+      this.handBtn.addEventListener('pointerdown', (e) => e.stopPropagation());
+    }
     for (const b of this.tools) {
       const { tool } = b.dataset;
       b.appendChild(document.createElement('canvas'));
-      // a tap takes it up or puts it back; held (or right-clicked) it shows its settings
+      // Single crisp click/tap immediately selects (or deselects) the tool;
+      // holding past HOLD ms (or right-clicking) opens its settings popover.
       let timer = 0;
       let held = false;
-      b.addEventListener('pointerdown', () => {
-        held = false;
+      let down = null;
+      let handledPointer = false;
+      const cancelHold = () => {
         clearTimeout(timer);
+        timer = 0;
+      };
+      b.addEventListener('pointerdown', (e) => {
+        if (e.button !== 0 && e.pointerType === 'mouse') return;
+        e.stopPropagation();
+        held = false;
+        handledPointer = false;
+        down = { id: e.pointerId, x: e.clientX, y: e.clientY, t: performance.now() };
+        this.pokeChrome();
+        cancelHold();
         timer = setTimeout(() => {
+          if (!down) return;
           held = true;
+          down = null;
           this.toolSettings(tool);
         }, HOLD);
       });
-      for (const ev of ['pointerup', 'pointerleave', 'pointercancel']) b.addEventListener(ev, () => clearTimeout(timer));
+      b.addEventListener('pointermove', (e) => {
+        if (!down || e.pointerId !== down.id) return;
+        if (Math.hypot(e.clientX - down.x, e.clientY - down.y) > 10) cancelHold();
+      });
+      b.addEventListener('pointerup', (e) => {
+        e.stopPropagation();
+        cancelHold();
+        const active = down && e.pointerId === down.id;
+        down = null;
+        if (!active || held) return;
+        handledPointer = true;
+        this.toolTap(tool);
+        setTimeout(() => (handledPointer = false), 320);
+      });
+      for (const ev of ['pointerleave', 'pointercancel']) {
+        b.addEventListener(ev, () => {
+          cancelHold();
+          down = null;
+        });
+      }
       b.addEventListener('contextmenu', (e) => {
         e.preventDefault();
-        clearTimeout(timer);
+        e.stopPropagation();
+        cancelHold();
+        down = null;
         held = true;
         this.toolSettings(tool);
       });
-      b.addEventListener('click', () => {
+      b.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (handledPointer) {
+          handledPointer = false;
+          return;
+        }
         if (!held) this.toolTap(tool);
         held = false;
       });
